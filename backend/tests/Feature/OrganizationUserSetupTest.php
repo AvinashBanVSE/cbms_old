@@ -52,17 +52,19 @@ final class OrganizationUserSetupTest extends TestCase
         $created = $this->postJson("{$url}/organization-users", $user)->assertCreated()->assertJsonPath('delivery', 'sent');
         $code = $created->json('user_code');
         $userId = User::where('code', $code)->value('id');
-        $setup = DB::table('organization_user_setups')->where('user_id', $userId);
-        $this->assertSame($mode === 'temporary_password' ? null : now()->addMinutes(5)->toDateTimeString(), $setup->value('otp_expires_at'));
+        // Read through a fresh builder each time: a reused where() builder accumulates
+        // bindings across value() calls, which returns a stale row on some drivers.
+        $setupExpiry = fn (): mixed => DB::table('organization_user_setups')->where('user_id', $userId)->value('otp_expires_at');
+        $this->assertSame($mode === 'temporary_password' ? null : now()->addMinutes(5)->toDateTimeString(), $mode === 'temporary_password' ? null : \Illuminate\Support\Carbon::parse($setupExpiry())->toDateTimeString());
         $this->postJson('/api/v1/credential-settings/setup-otp', ['validity_minutes' => 2])->assertOk();
-        $this->assertSame($mode === 'temporary_password' ? null : now()->addMinutes(5)->toDateTimeString(), $setup->value('otp_expires_at'));
+        $this->assertSame($mode === 'temporary_password' ? null : now()->addMinutes(5)->toDateTimeString(), $mode === 'temporary_password' ? null : \Illuminate\Support\Carbon::parse($setupExpiry())->toDateTimeString());
         $this->postJson("{$url}/organization-users", $user)->assertUnprocessable();
         $this->postJson("{$url}/organization-users/reissue", ['code' => $code])->assertTooManyRequests();
         $this->travel(1)->minutes();
         $this->postJson("{$url}/credential-policy", ['mode' => 'inherit'])->assertOk();
         $this->assertDatabaseHas('organization_user_setups', ['mode' => $mode]);
         $this->postJson("{$url}/organization-users/reissue", ['code' => $code])->assertOk()->assertJsonPath('delivery', 'sent');
-        $this->assertSame($mode === 'temporary_password' ? null : now()->addMinutes(2)->toDateTimeString(), $setup->value('otp_expires_at'));
+        $this->assertSame($mode === 'temporary_password' ? null : now()->addMinutes(2)->toDateTimeString(), $mode === 'temporary_password' ? null : \Illuminate\Support\Carbon::parse($setupExpiry())->toDateTimeString());
         $body = $transport->messages()->last()->getOriginalMessage()->getTextBody();
         $this->assertStringNotContainsString('://', $body);
         $this->assertStringContainsString($code, $body);

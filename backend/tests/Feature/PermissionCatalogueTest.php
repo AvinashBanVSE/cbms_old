@@ -190,7 +190,7 @@ final class PermissionCatalogueTest extends TestCase
             'reason' => 'Restrict assignability',
             'expected_version' => $version,
         ])->assertOk()->assertJsonPath('data.version', $version + 1)
-            ->assertJsonPath('data.assignable', 0);
+            ->assertJsonPath('data.assignable', fn ($assignable) => $assignable === false || $assignable === 0);
 
         // Operation identity is immutable through this endpoint.
         $definition = DB::table('permission_definitions')->where('code', 'mapping.initiate')->first();

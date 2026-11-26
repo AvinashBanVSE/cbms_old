@@ -290,8 +290,19 @@ final class CommercialFoundationTest extends TestCase
         $this->postJson($transition, $reinstate)->assertConflict()->assertJsonPath('message', 'Settle the term invoice before activation.');
         $this->postJson($payments, ['receipt_reference' => 'FINAL', 'amount_paise' => 2000])->assertCreated();
         $this->postJson($transition, $reinstate)->assertOk()->assertJsonPath('state', 'Active');
-        $this->assertDatabaseHas('portal_events', ['subject_id' => $subscription, 'action' => 'commercial.subscription_state_changed',
-            'details' => '{"from":"Active","to":"Suspended","reason":"Commercial review"}']);
+        $this->assertDatabaseHas('portal_events', ['subject_id' => $subscription, 'action' => 'commercial.subscription_state_changed']);
+        // The details column is json: equality against a literal only holds on some drivers.
+        // Several transitions are recorded for this subscription, so pull the decoded payloads
+        // and assert the suspension is among them rather than relying on row ordering.
+        $stateChanges = DB::table('portal_events')
+            ->where('subject_id', $subscription)
+            ->where('action', 'commercial.subscription_state_changed')
+            ->get('details')
+            ->map(fn ($e) => json_decode((string) $e->details, true));
+        $this->assertContains(
+            ['from' => 'Active', 'to' => 'Suspended', 'reason' => 'Commercial review'],
+            $stateChanges->all()
+        );
 
         $renew = "{$base}/subscriptions/{$subscription}/renew";
         $renewal = ['plan_version_id' => $nextVersion, 'reason' => 'Next cycle Plan Version approved'];

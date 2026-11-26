@@ -1063,7 +1063,7 @@ final class EntityRolesTest extends TestCase
         $labels = $this->actingAs($this->reviewer)->getJson($this->url($business).'/restrictions/approvals')->assertOk()->json('data.0.permission_labels');
         $this->assertSame(['mapping.initiate' => 'Start Business Mapping'], $labels);
         $this->actingAs($this->reviewer)->postJson($this->url($business).'/restrictions/approvals/'.$change.'/decision', ['decision' => 'approve'])->assertOk()->assertJsonPath('status', 'approved');
-        $this->assertSame(\Illuminate\Support\Carbon::parse($expires)->utc()->toDateTimeString(), DB::table('entity_permission_denies')->where('id', $deny)->value('expires_at'));
+        $this->assertSame(\Illuminate\Support\Carbon::parse($expires)->utc()->toDateTimeString(), \Illuminate\Support\Carbon::parse(DB::table('entity_permission_denies')->where('id', $deny)->value('expires_at'))->toDateTimeString());
         $this->assertFalse(app(EntityRoleAccess::class)->allows($user->id, $business, 'mapping.initiate'));
         $this->travel(6)->minutes();
         $this->assertTrue(app(EntityRoleAccess::class)->allows($user->id, $business, 'mapping.initiate'));
@@ -1324,7 +1324,10 @@ final class EntityRolesTest extends TestCase
         $this->putJson($path, $proposal)->assertUnprocessable();
         $this->assertDatabaseHas('approval_policy_sources', ['id' => $source, 'version' => 1, 'expiry_minutes' => 5]);
         $this->putJson($path, [...$proposal, 'risk_confirmed' => true])->assertOk()->assertJsonPath('version', 2);
-        $this->assertDatabaseHas('approval_policy_sources', ['id' => $source, 'version' => 2, 'stages' => '[]', 'expiry_minutes' => null]);
+        $this->assertDatabaseHas('approval_policy_sources', ['id' => $source, 'version' => 2, 'expiry_minutes' => null]);
+        // The stages column is json, which some drivers cannot compare to a literal;
+        // assert the decoded payload so the check holds on every database.
+        $this->assertSame([], json_decode((string) DB::table('approval_policy_sources')->where('id', $source)->value('stages'), true));
         $resolved = ApprovalPolicySources::resolve($business, $operation, $this->owner->id);
         $this->assertCount(1, $resolved['stages']);
         $this->assertSame(30, $resolved['expiry_minutes']);
@@ -2284,7 +2287,8 @@ final class EntityRolesTest extends TestCase
         }
         $parentSource = $this->putJson($path.'/sources', $proposal)->assertOk()->assertJsonPath('version', 1)->json('source_id');
         $this->assertDatabaseHas('approval_policy_sources', ['id' => $parentSource, 'business_id' => $shop,
-            'governing_business_id' => $organization, 'source' => 'inherited', 'stages' => '[]']);
+            'governing_business_id' => $organization, 'source' => 'inherited']);
+        $this->assertSame([], json_decode((string) DB::table('approval_policy_sources')->where('id', $parentSource)->value('stages'), true));
         $this->getJson($path.'/sources')->assertOk()->assertJsonCount(1)->assertJsonPath('0.id', $parentSource);
         $this->assertSame([], ApprovalPolicySources::resolve($shop, 'assign', $local->id)['stages']);
         $this->assertDatabaseHas('approval_policy_sources', ['id' => $portalSource, 'version' => 1]);
@@ -2322,7 +2326,8 @@ final class EntityRolesTest extends TestCase
         $decision = $path.'/approvals/'.$id.'/decision';
         $this->actingAs($this->reviewer)->postJson($decision, ['decision' => 'approve'])->assertOk()->assertJsonPath('status', 'approved');
         $this->postJson($decision, ['decision' => 'approve'])->assertConflict();
-        $this->assertDatabaseHas('approval_policy_sources', ['id' => $source, 'governing_business_id' => $organization, 'version' => 2, 'stages' => '[]']);
+        $this->assertDatabaseHas('approval_policy_sources', ['id' => $source, 'governing_business_id' => $organization, 'version' => 2]);
+        $this->assertSame([], json_decode((string) DB::table('approval_policy_sources')->where('id', $source)->value('stages'), true));
     }
 
     public function test_local_policy_reviewer_is_independent_and_bound_to_business(): void

@@ -82,16 +82,17 @@ final class ProviderAccountTest extends TestCase
         $this->postJson($approval, ['decision' => 'approve'])->assertConflict();
         $this->actingAs($operatorUser);
         $userId = User::where('code', $code)->value('id');
-        $setup = DB::table('provider_user_setups')->where('user_id', $userId);
-        $this->assertSame(now()->addMinute()->toDateTimeString(), $setup->value('otp_expires_at'));
+        $this->assertSame(now()->addMinute()->toDateTimeString(), \Illuminate\Support\Carbon::parse(DB::table('provider_user_setups')->where('user_id', $userId)->value('otp_expires_at'))->toDateTimeString());
         preg_match('/One-time code: (\d{6})/', $transport->messages()->last()->getOriginalMessage()->getTextBody(), $expiredOtp);
         $this->postJson($staff, $input)->assertUnprocessable();
         $this->postJson($staff.'/reissue', ['code' => $code])->assertTooManyRequests();
         $this->assertFalse(SetupDelivery::send($other, $code, null, $expiredOtp[1], provider: true));
         $this->travel(1)->minute();
         $this->artisan('accounts:purge-expired-setup-proofs')->assertSuccessful();
-        $this->assertNull($setup->value('otp_hash'));
-        $this->assertNotNull($setup->value('otp_expires_at'));
+        // Fresh builder per read: a reused where() builder accumulates bindings across
+        // value() calls, which can return a stale row on some drivers.
+        $this->assertNull(DB::table('provider_user_setups')->where('user_id', $userId)->value('otp_hash'));
+        $this->assertNotNull(DB::table('provider_user_setups')->where('user_id', $userId)->value('otp_expires_at'));
         $this->assertFalse(SetupDelivery::send($provider, $code, null, $expiredOtp[1], provider: true));
         $this->assertCount(1, $transport->messages());
         $this->postJson('/api/v1/logout')->assertNoContent();
