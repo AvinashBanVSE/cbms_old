@@ -18,14 +18,14 @@ final class OrganizationTimePresentationAccess
         'negative_amount' => 'business_number_presentation.negative_amount.update',
     ];
 
-    public function contextFor(string $user, bool $lock = false, string $setting = 'clock'): ?object
+    public function contextFor(string $user, string $setting = 'clock'): ?object
     {
-        $assigned = $this->assignments($user, [self::PERMISSIONS[$setting]]);
-        if ($lock) {
-            $assigned->lockForUpdate();
-        }
-
-        return $assigned->first(['business.id', 'business.professional_name']);
+        // No FOR UPDATE here: the grant lookup joins a UNION subquery, which Postgres
+        // rejects inside FOR UPDATE ("not allowed with UNION/INTERSECT/EXCEPT"). Concurrent
+        // edits are already serialised by the caller's lock on portal_installation, so a
+        // row lock on this permission projection adds no safety and only breaks Postgres.
+        return $this->assignments($user, [self::PERMISSIONS[$setting]])
+            ->first(['business.id', 'business.professional_name']);
     }
 
     public function workspaceContext(string $user): ?array
@@ -59,11 +59,11 @@ final class OrganizationTimePresentationAccess
             ->where(['account.user_id' => $user, 'account.state' => 'Active', 'business.kind' => 'Organization', 'business.operational_state' => 'Active']);
     }
 
-    public function requireOrganization(bool $lock = false, string $setting = 'clock'): string
+    public function requireOrganization(string $setting = 'clock'): string
     {
         $user = Auth::id();
         abort_if($user === null, 401);
-        $organization = $this->contextFor((string) $user, $lock, $setting);
+        $organization = $this->contextFor((string) $user, $setting);
         abort_if($organization === null, 403);
 
         return $organization->id;

@@ -89,7 +89,7 @@ final class BusinessTimePresentationController
         }
         $result = DB::transaction(function () use ($input, $setting): array {
             $portal = DB::table('portal_installation')->where('id', 1)->lockForUpdate()->value('portal_id');
-            $business = $this->organizations->requireOrganization(lock: true, setting: $setting);
+            $business = $this->organizations->requireOrganization(setting: $setting);
             $current = $this->settings->resolve($portal, $business, $setting);
             abort_unless($current['local']['override_allowed'] && $current['upstream_lock'] === null, 403, 'This Organization must inherit the governing value.');
             abort_if($current['local']['version'] !== (int) $input['expected_version'], 409, 'Reload the current settings before saving.');

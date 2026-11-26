@@ -130,7 +130,11 @@ final class ClientActivation
                         ->whereIn('permission.action', PermissionCatalogue::actions('Organization', 'clients'));
                 })
                 ->where('account.user_id', $actor)->where('account.state', 'Active')
-                ->lockForUpdate()->first(['account.tenant_id']);
+                // No FOR UPDATE: this query joins a UNION grant subquery, which Postgres
+                // rejects inside FOR UPDATE. Concurrency is serialised by the
+                // client_instances lock below, so a row lock on this permission
+                // projection adds no safety and only breaks Postgres.
+                ->first(['account.tenant_id']);
             abort_unless($account !== null && ProviderAccess::sessionAccount($actor)?->state === 'Active', 403, 'The Mobile client may be activated only by an eligible customer account.');
             $tenant = $account->tenant_id;
 
