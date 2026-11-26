@@ -1,0 +1,750 @@
+diff --git a/backend/app/Authorization/AuthorizationDecision.php b/backend/app/Authorization/AuthorizationDecision.php
+index e9cf6f4..7167cb3 100644
+--- a/backend/app/Authorization/AuthorizationDecision.php
++++ b/backend/app/Authorization/AuthorizationDecision.php
+@@ -20,6 +20,7 @@ final class AuthorizationDecision
+      * @param  array<string, array<string, string|null>>  $precedence  action => {tier, reason}
+      */
+     public function __construct(
++        public readonly string $userId,
+         public readonly string $businessId,
+         public readonly string $kind,
+         public readonly array $allowed,
+@@ -30,6 +31,38 @@ final class AuthorizationDecision
+         public readonly string $catalogueVersion = '',
+     ) {}
+ 
++    /**
++     * Whether this decision authorises one action, optionally on a specific record.
++     *
++     * At action level the decision is complete and fail-closed: anything the eligibility gate or
++     * an unknown input denied leaves no allowed action and no waiver. Only a decision that actually
++     * evaluated policy can be waived, and only for a record-scoped deny exception on the exact
++     * target — the action-level decision carries no target and must treat that waiver as inert. The
++     * resolver still requires the underlying grant, catalogue bound and the carve-out for that one
++     * target, so one record's waiver can never widen to the action at large.
++     */
++    public function allows(string $action, ?string $target = null): bool
++    {
++        if (in_array($action, $this->allowed, true)) {
++            return true;
++        }
++        if ($target === null || $this->source === 'ineligible_context' || $this->source === 'unknown_business') {
++            return false;
++        }
++        if (! $this->isProhibited($action)) {
++            return false;
++        }
++
++        return EffectiveGrants::for($this->userId, $this->businessId, $target)
++            ->where('grant.action', $action)->exists();
++    }
++
++    private function isProhibited(string $action): bool
++    {
++        return in_array($action, $this->denied, true)
++            || (($this->precedence[$action]['tier'] ?? null) === 'prohibited');
++    }
++
+     /** @return array<string, mixed> */
+     public function toArray(): array
+     {
+diff --git a/backend/app/Authorization/AuthorizationEvaluator.php b/backend/app/Authorization/AuthorizationEvaluator.php
+index dfa4176..fed1a89 100644
+--- a/backend/app/Authorization/AuthorizationEvaluator.php
++++ b/backend/app/Authorization/AuthorizationEvaluator.php
+@@ -45,6 +45,7 @@ final class AuthorizationEvaluator
+         $cached = Cache::get($key);
+         if ($cached !== null) {
+             return new AuthorizationDecision(
++                userId: $user,
+                 businessId: (string) $cached['business_id'],
+                 kind: (string) $cached['kind'],
+                 allowed: (array) $cached['allowed'],
+@@ -109,6 +110,7 @@ final class AuthorizationEvaluator
+         // Unknown input denies (§6).
+         if ($business === null) {
+             return new AuthorizationDecision(
++                userId: $user,
+                 businessId: $businessId,
+                 kind: 'Unknown',
+                 allowed: [],
+@@ -131,6 +133,7 @@ final class AuthorizationEvaluator
+         $eligibility = app(EntityRoleAccess::class);
+         if (! $eligibility->eligible($user, $businessId)) {
+             return new AuthorizationDecision(
++                userId: $user,
+                 businessId: $businessId,
+                 kind: $kind,
+                 allowed: [],
+@@ -144,38 +147,33 @@ final class AuthorizationEvaluator
+ 
+         $version = PermissionCatalogue::revision();
+ 
+-        $direct = DB::table('customer_permissions')
+-            ->where('user_id', $user)->where('business_id', $businessId)
+-            ->distinct()->pluck('action')->all();
+-        $role = OrganizationBusinessRoles::permissionsFor($user)
+-            ->where('role.business_id', $businessId)
+-            ->distinct()->pluck('action.action')->all();
+-
+-        // Explicit denies win over grants, BUT a governed deny exception (D1 carve-out) waives
+-        // the deny inside its narrower context — the legacy allows() path honours it, so the
+-        // evaluator must too or parity data and any later cutover would wrongly revoke the
+-        // waived authority. An active exception on the deny suppresses that deny here, but only
+-        // within the exception's scope: decide() is action-level (no target record), so a
+-        // record-scoped exception stays inert — it must never widen one record's waiver into an
+-        // allow for every record. Sharing EntityRoleAccess::carvesOut(null) keeps the evaluator
+-        // and the legacy path on one identical predicate.
+-        $denies = DB::table('entity_permission_denies')
+-            ->where('business_id', $businessId)
+-            ->where('user_id', $user)
+-            ->where(function ($query): void {
+-                $query->whereNull('expires_at')->orWhere('expires_at', '>', now());
+-            })
+-            ->whereNotExists(EntityRoleAccess::carvesOut('entity_permission_denies.id', null))
+-            ->get(['action', 'reason']);
+-
+-        $denyReasons = [];
+-        foreach ($denies as $deny) {
+-            $denyReasons[(string) $deny->action] = (string) $deny->reason;
+-        }
+-
+-        $precedence = $this->precedence($kind, $direct, $role, $denies);
++        // Resolve grants through the single effective-grants resolver: every legitimate source for
++        // this entity (portal, provider, direct, governed and non-governed role grants), bound to
++        // the active catalogue and overlaid with explicit prohibitions. This is what makes the
++        // evaluator authoritative across all entity kinds — it no longer reads only one slice of
++        // the grant sources. Prohibitions and carve-outs are already applied inside the resolver,
++        // so an action that survives here is both granted and not prohibited.
++        $grants = EffectiveGrants::for($user, $businessId)->get(['action']);
++        $granted = $grants->pluck('action')->all();
++
++        // Applicable actions the resolver did NOT grant are the prohibitions/bounds. A denied action
++        // was suppressed by an explicit deny (carve-outs already re-granted what they waive), so the
++        // deny reason is surfaced for it; anything else is simply not granted (default denial).
++        $denyReasons = DB::table('entity_permission_denies as deny')
++            ->join('permission_definitions as definition', 'definition.code', '=', 'deny.action')
++            ->join('permission_applicability as applicability', 'applicability.permission_id', '=', 'definition.id')
++            ->join('business_identities as business', 'business.id', '=', 'deny.business_id')
++            ->where('deny.business_id', $businessId)->where('deny.user_id', $user)
++            ->whereColumn('applicability.entity_kind', 'business.kind')
++            ->where('definition.active', true)
++            ->where(fn ($query) => $query->whereNull('deny.expires_at')->orWhere('deny.expires_at', '>', now()))
++            ->whereNotIn('deny.action', $granted)
++            ->pluck('deny.reason', 'deny.action')->all();
++
++        $precedence = $this->precedence($kind, $granted, $denyReasons);
+ 
+         return new AuthorizationDecision(
++            userId: $user,
+             businessId: $businessId,
+             kind: $kind,
+             allowed: $precedence['allowed'],
+@@ -189,53 +187,32 @@ final class AuthorizationEvaluator
+ 
+     /**
+      * The §6 precedence chain, made visible per action (plan §89: effective-access explanation
+-     * and override-source display). Positive grants are unioned, intersected with the
+-     * applicable (stable-core bound) catalogue, then explicit prohibitions win. Each action ends
+-     * in one tier and records WHY — which source granted it, or which rule bound it — so a caller
+-     * can display the override source instead of only an allow/deny bit.
++     * and override-source display). Each applicable action resolves to exactly one tier and records
++     * WHY: `allowed` (granted and not denied), `prohibited` (explicit deny with its reason), or
++     * `bound` (applicable but not granted = default denial). A caller can display the effective
++     * access and its override source instead of only an allow/deny bit.
+      *
++     * @param  list<string>  $granted
++     * @param  array<string, string>  $denyReasons
+      * @return array{allowed: list<string>, denied: list<string>, tiers: array<string, array<string, string|null>>}
+      */
+-    private function precedence(string $kind, array $direct, array $role, object $denies): array
++    private function precedence(string $kind, array $granted, array $denyReasons): array
+     {
+-        $applicable = PermissionCatalogue::actions($kind);
+-        $denied = array_map(fn ($d): string => (string) $d->action, $denies->all());
+-        $reasons = [];
+-        foreach ($denies as $deny) {
+-            $reasons[(string) $deny->action] = (string) $deny->reason;
+-        }
+-
+         $allowed = [];
++        $denied = [];
+         $tiers = [];
+-        foreach ($applicable as $action) {
+-            $tier = $this->tier($action, $direct, $role, $denied);
+-            $tiers[$action] = ['tier' => $tier, 'reason' => $reasons[$action] ?? null];
++        foreach (PermissionCatalogue::actions($kind) as $action) {
++            // A deny on a non-granted action is still surfaced as prohibited evidence (§6).
++            $tier = in_array($action, $granted, true) ? 'allowed' : (isset($denyReasons[$action]) ? 'prohibited' : 'bound');
++            $tiers[$action] = ['tier' => $tier, 'reason' => $denyReasons[$action] ?? null];
+             if ($tier === 'allowed') {
+                 $allowed[] = $action;
++            } elseif ($tier === 'prohibited') {
++                $denied[] = $action;
+             }
+         }
+ 
+-        // Prohibitions only apply to actions that reach this evaluator for this entity; an explicit
+-        // deny on a non-granted action is still surfaced as denied evidence (not allowed).
+-        $deniedOut = array_values(array_filter($denied, fn (string $a): bool => in_array($a, $applicable, true) || isset($reasons[$a])));
+-
+-        return ['allowed' => $allowed, 'denied' => $deniedOut, 'tiers' => $tiers];
+-    }
+-
+-    /** Which §6 tier an applicable action resolves to, plus the grant source that produced it. */
+-    private function tier(string $action, array $direct, array $role, array $denied): string
+-    {
+-        if (in_array($action, $denied, true)) {
+-            return 'prohibited';
+-        }
+-        if (in_array($action, $direct, true)) {
+-            return 'allowed';
+-        }
+-        if (in_array($action, $role, true)) {
+-            return 'allowed';
+-        }
+-
+-        return 'bound'; // applicable but not granted: absence of a grant is a default denial
++        return ['allowed' => $allowed, 'denied' => $denied, 'tiers' => $tiers];
+     }
+ 
+     /**
+diff --git a/backend/app/Authorization/CustomerBusinessAccess.php b/backend/app/Authorization/CustomerBusinessAccess.php
+index 1dc00b9..09f1832 100644
+--- a/backend/app/Authorization/CustomerBusinessAccess.php
++++ b/backend/app/Authorization/CustomerBusinessAccess.php
+@@ -10,54 +10,62 @@ use Illuminate\Support\Facades\DB;
+ 
+ final class CustomerBusinessAccess
+ {
++    /**
++     * Delegates the action-level decision to the central evaluator, so this Shop/Distributor check
++     * is a presentation of one authoritative policy rather than an independent one. The evaluator
++     * resolves every grant source for the entity and fails closed on eligibility (active account,
++     * live association and scope, parent Organization boundary) and prohibitions.
++     */
+     public function requirePermission(string $business, string $kind, string $action): string
+     {
+         $user = Auth::id();
+         abort_if($user === null, 401);
+ 
+-        $allowed = $this->activeAssignments((string) $user)
+-            ->where('entity.id', $business)->where('entity.kind', $kind)
+-            ->where('permission.action', $action)->exists();
+-        abort_unless($allowed, 403);
++        $entity = DB::table('business_identities')->where('id', $business)->first(['kind']);
++        abort_if($entity === null || $entity->kind !== $kind, 404);
++        abort_unless(app(AuthorizationEvaluator::class)->decide((string) $user, $business)->allows($action), 403);
+ 
+         return (string) $user;
+     }
+ 
++    /**
++     * Query-level discovery of the businesses this user may map: the same resolver as the action-level
++     * decision, restricted to the mapping actions applicable to each business kind and bounded to this
++     * user's own tenant. This is list isolation for mapping, not a second policy.
++     */
+     public function mappingContexts(): array
+     {
+         $user = Auth::id();
+         abort_if($user === null, 401);
+ 
+-        return $this->activeAssignments((string) $user)
+-            ->select('entity.id', 'entity.kind', 'entity.professional_name', 'permission.action')
+-            ->orderBy('entity.id')->orderBy('permission.action')->get()->all();
++        return $this->mappingScope((string) $user)
++            ->select('entity.id', 'entity.kind', 'entity.professional_name', 'grant.action')
++            ->orderBy('entity.id')->orderBy('grant.action')->get()->all();
+     }
+ 
+-    private function activeAssignments(string $user): Builder
++    private function mappingScope(string $user): Builder
+     {
+-        return DB::table('customer_accounts as account')
+-            ->join('customer_tenants as tenant', 'tenant.id', '=', 'account.tenant_id')
+-            ->join('customer_business_associations as association', 'association.user_id', '=', 'account.user_id')
+-            ->join('business_identities as entity', 'entity.id', '=', 'association.business_id')
++        // Tenant isolation: the account belongs to a tenant whose parent Organization owns the
++        // business, the user holds an active association and explicit scope on the business, and the
++        // action is one the resolver (EffectiveGrants) grants and the mapping catalogue allows for
++        // that kind.
++        return DB::table('business_identities as entity')
++            ->join('customer_tenants as tenant', 'tenant.organization_id', '=', 'entity.parent_id')
++            ->join('customer_accounts as account', 'account.tenant_id', '=', 'tenant.id')
++            ->join('customer_business_associations as association', function ($join): void {
++                $join->on('association.user_id', '=', 'account.user_id')->on('association.business_id', '=', 'entity.id');
++            })
+             ->join('customer_business_scopes as scope', function ($join): void {
+                 $join->on('scope.user_id', '=', 'account.user_id')->on('scope.business_id', '=', 'entity.id');
+             })
+-            ->joinSub(
+-                DB::table('customer_permissions')->where('user_id', $user)->select('business_id', 'action')
+-                    ->union(OrganizationBusinessRoles::permissionsFor($user)),
+-                'permission',
+-                'permission.business_id',
+-                '=',
+-                'entity.id',
+-            )
+-            ->whereColumn('entity.parent_id', 'tenant.organization_id')
++            ->joinSub(EffectiveGrants::for($user, null), 'grant', 'grant.business_id', '=', 'entity.id')
++            ->where('account.user_id', $user)->where('account.state', 'Active')
++            ->where('association.active', true)
++            ->where('entity.operational_state', 'Active')
+             ->where(function (Builder $eligible): void {
+                 foreach (PermissionCatalogue::mapping() as $kind => $actions) {
+-                    $eligible->orWhere(fn (Builder $business) => $business->where('entity.kind', $kind)->whereIn('permission.action', $actions));
++                    $eligible->orWhere(fn (Builder $business) => $business->where('entity.kind', $kind)->whereIn('grant.action', $actions));
+                 }
+-            })
+-            ->where('account.user_id', $user)
+-            ->where('account.state', 'Active')
+-            ->where('association.active', true);
++            });
+     }
+ }
+diff --git a/backend/app/Authorization/EffectiveGrants.php b/backend/app/Authorization/EffectiveGrants.php
+new file mode 100644
+index 0000000..e426556
+--- /dev/null
++++ b/backend/app/Authorization/EffectiveGrants.php
+@@ -0,0 +1,103 @@
++<?php
++
++declare(strict_types=1);
++
++namespace App\Authorization;
++
++use Illuminate\Database\Query\Builder;
++use Illuminate\Support\Facades\DB;
++
++/**
++ * The single resolver of a user's effective, applicable grants for one entity (plan §6).
++ *
++ * This is the authoritative "what may this principal do here" source. It unions EVERY legitimate
++ * grant source for the entity's kind — governed role grants, non-governed organization role grants,
++ * Main Portal `portal_grants` and Sub-Portal `provider_account_permissions` — then binds the result
++ * to the active permission catalogue and overlays explicit prohibitions. Before this existed each
++ * domain access class re-resolved only its own slice of that union, so the Main Portal and provider
++ * sources were invisible to the central evaluator and explicit denies were not overlaid on the
++ * discovery/query lists.
++ *
++ * Responsibilities that stay deliberately OUTSIDE this class:
++ * - contextual eligibility (active account, live association/scope, provider/portal binding,
++ *   operational state) — coordinated by `AuthorizationEvaluator`;
++ * - approval workflows, subscription entitlements and authentication — independent axes (§6).
++ */
++final class EffectiveGrants
++{
++    /**
++     * Applicable, deny-overlaid grants for one user. Each row is
++     * {business_id, action}. Scoped to one entity when `$business` is given (the action-level
++     * decision path); unbounded across entities when `$business` is null (the query-level list path,
++     * which applies its own additional resource bounds). Record-scoped deny exceptions apply only
++     * when `$target` is the enforced record; without a target they stay inert so they cannot widen
++     * to the whole action.
++     */
++    public static function for(string $user, ?string $business, ?string $target = null): Builder
++    {
++        $portal = DB::table('portal_grants')
++            ->where('user_id', $user)
++            ->whereExists(function (Builder $installed): void {
++                $installed->selectRaw('1')->from('portal_installation')
++                    ->whereColumn('portal_installation.portal_id', 'portal_grants.business_id')
++                    ->where('portal_installation.id', 1)->where('portal_installation.stage', 'ready');
++            })
++            ->select('business_id', 'permission as action');
++
++        $provider = DB::table('provider_account_permissions as grant')
++            ->join('provider_accounts as account', 'account.user_id', '=', 'grant.user_id')
++            ->join('business_identities as entity', 'entity.id', '=', 'account.provider_id')
++            ->where('account.user_id', $user)->where('account.state', 'Active')
++            ->where('entity.kind', 'Sub-Portal')->where('entity.operational_state', 'Active')
++            ->whereNotExists(fn (Builder $accounts) => $accounts->selectRaw('1')->from('customer_accounts')->where('user_id', $user))
++            ->select('account.provider_id as business_id', 'grant.permission as action');
++
++        $direct = DB::table('customer_permissions')
++            ->where('user_id', $user)
++            ->select('business_id', 'action');
++
++        $roles = OrganizationBusinessRoles::permissionsFor($user);
++
++        $sources = $portal->union($provider)->union($direct)->union($roles);
++
++        // Bind the union to the active, applicable catalogue, then overlay explicit prohibitions.
++        // Both bounds are applied once, here, so no consumer can forget them.
++        return self::overlayDenies(self::catalogueBound($sources, $business), $user, $business, $target);
++    }
++
++    /** Keep only rows whose action is active and applicable to the entity's kind. */
++    private static function catalogueBound(Builder $sources, ?string $business): Builder
++    {
++        return DB::table('business_identities as entity')
++            ->joinSub($sources, 'grant', 'grant.business_id', '=', 'entity.id')
++            ->join('permission_definitions as definition', 'definition.code', '=', 'grant.action')
++            ->join('permission_applicability as applicability', function ($join): void {
++                $join->on('applicability.permission_id', '=', 'definition.id')
++                    ->on('applicability.entity_kind', '=', 'entity.kind');
++            })
++            ->where('definition.active', true)
++            ->when($business !== null, fn (Builder $query) => $query->where('entity.id', $business))
++            ->select('grant.business_id', 'grant.action');
++    }
++
++    /**
++     * Overlay explicit prohibitions onto a grant query whose rows expose `grant.action`. A deny
++     * suppresses the matching grant unless a governed, unexpired, record-scoped exception waives
++     * it for the exact target being enforced. This is the single deny predicate for every
++     * enforcement path — action-level decisions and query-level lists alike — so a restriction can
++     * never be reinterpreted differently by different consumers.
++     */
++    public static function overlayDenies(Builder $query, string $user, ?string $business, ?string $target): Builder
++    {
++        return $query->whereNotExists(function (Builder $deny) use ($user, $business, $target): void {
++            $deny->selectRaw('1')->from('entity_permission_denies as restriction')
++                ->where('restriction.user_id', $user)
++                ->whereColumn('restriction.action', 'grant.action')
++                ->where(function (Builder $expiry): void {
++                    $expiry->whereNull('restriction.expires_at')->orWhere('restriction.expires_at', '>', now());
++                })
++                ->whereNotExists(EntityRoleAccess::carvesOut('restriction.id', $target))
++                ->when($business !== null, fn (Builder $scope) => $scope->whereColumn('restriction.business_id', 'grant.business_id'));
++        });
++    }
++}
+diff --git a/backend/app/Authorization/EntityRoleAccess.php b/backend/app/Authorization/EntityRoleAccess.php
+index 73a1a1e..4f66f64 100644
+--- a/backend/app/Authorization/EntityRoleAccess.php
++++ b/backend/app/Authorization/EntityRoleAccess.php
+@@ -20,7 +20,8 @@ final class EntityRoleAccess
+      * reinterpreted differently by each enforcement path.
+      *
+      * $denyRef is the SQL reference of the deny row's id in the enclosing query — "restriction.id"
+-     * inside permissionsFor(), "entity_permission_denies.id" where the deny table is unaliased.
++     * inside `EffectiveGrants::overlayDenies`, the one deny predicate every enforcement path now
++     * shares.
+      */
+     public static function carvesOut(string $denyRef, ?string $target): \Closure
+     {
+@@ -37,13 +38,11 @@ final class EntityRoleAccess
+     }
+ 
+     /**
+-     * Valid role grants only. Existing callers still apply their own resource boundaries.
+-     *
+-     * $target is the specific record being enforced, when the caller knows it. Passing it lets a
+-     * record-scoped deny exception apply; omitting it (null) leaves record-scoped exceptions
+-     * inert so they cannot silently widen the action to every record.
++     * Governed role grants for one user, as {business_id, action}, bound to the active catalogue and
++     * applicable kinds. Callers that need deny/prohibition overlay go through `EffectiveGrants`,
++     * which unions this with the other grant sources and applies the single deny predicate.
+      */
+-    public static function permissionsFor(string $user, ?string $target = null): Builder
++    public static function permissionsFor(string $user): Builder
+     {
+         return DB::table('organization_role_assignments as assignment')
+             ->join('organization_business_roles as role', 'role.id', '=', 'assignment.role_id')
+@@ -55,17 +54,6 @@ final class EntityRoleAccess
+             })
+             ->where('assignment.user_id', $user)->where('role.governed', true)->where('role.archived', false)
+             ->where('definition.active', true)->where('business.operational_state', 'Active')
+-            ->whereNotExists(function (Builder $deny) use ($user, $target): void {
+-                $deny->selectRaw('1')->from('entity_permission_denies as restriction')
+-                    ->where('restriction.user_id', $user)
+-                    ->whereColumn('restriction.business_id', 'role.business_id')
+-                    ->whereColumn('restriction.action', 'permission.action')
+-                    ->where(function (Builder $expiry): void {
+-                        $expiry->whereNull('restriction.expires_at')->orWhere('restriction.expires_at', '>', now());
+-                    })
+-                    // A governed exception waives the matching deny at its narrower context.
+-                    ->whereNotExists(self::carvesOut('restriction.id', $target));
+-            })
+             ->where(function (Builder $context) use ($user): void {
+                 $context->where(function (Builder $customer) use ($user): void {
+                     $customer->whereIn('business.kind', ['Organization', 'Distributor', 'Shop'])
+@@ -86,6 +74,9 @@ final class EntityRoleAccess
+                                 });
+                         });
+                 })->orWhere(function (Builder $platform) use ($user): void {
++                    // Platform role grants additionally require an explicit entity_user_scope (tested:
++                    // deleting the scope revokes role access immediately). Direct platform grants in
++                    // `EffectiveGrants` are the authority; this branch is the role-grant path.
+                     $platform->whereNotExists(fn (Builder $q) => $q->selectRaw('1')->from('customer_accounts')->where('user_id', $user))
+                         ->whereExists(fn (Builder $q) => $q->selectRaw('1')->from('entity_user_scopes')->where('user_id', $user)->whereColumn('business_id', 'business.id'))
+                         ->where(function (Builder $kind) use ($user): void {
+@@ -100,20 +91,20 @@ final class EntityRoleAccess
+                         });
+                 });
+             })
+-            ->select('role.business_id', 'permission.action');
++            ->select('role.business_id', 'permission.action as action');
+     }
+ 
+     /** Current membership AND explicit scope; role assignment never supplies either. */
+     public function eligible(string $user, string $business): bool
+     {
+         $entity = DB::table('business_identities')->where('id', $business)->first();
+-        if ($entity === null || $entity->operational_state !== 'Active') {
++        if ($entity === null) {
+             return false;
+         }
+         $customer = DB::table('customer_accounts')->where('user_id', $user)->first();
+         $provider = DB::table('provider_accounts')->where('user_id', $user)->first();
+         if (in_array($entity->kind, ['Organization', 'Distributor', 'Shop'], true)) {
+-            if ($customer === null || $customer->state !== 'Active') {
++            if ($entity->operational_state !== 'Active' || $customer === null || $customer->state !== 'Active') {
+                 return false;
+             }
+             $organization = DB::table('customer_tenants')->where('id', $customer->tenant_id)->value('organization_id');
+@@ -123,12 +114,18 @@ final class EntityRoleAccess
+                 && DB::table('customer_business_associations')->where(['user_id' => $user, 'business_id' => $business, 'active' => true])->exists()
+                 && DB::table('customer_business_scopes')->where(['user_id' => $user, 'business_id' => $business])->exists();
+         }
+-        if ($customer !== null || ! DB::table('entity_user_scopes')->where(['user_id' => $user, 'business_id' => $business])->exists()) {
++        // Platform authority (Sub-Portal and Main Portal) is established by the account row and its
++        // binding, not by an entity_user_scope: a Main Portal operator is scoped through their
++        // portal_grants, so requiring a scope row here would void every real portal grant. The
++        // portal's own operational state is not an eligibility boundary — its grants and lifecycle
++        // govern that, and creating structure against a suspended portal is a validation concern.
++        if ($customer !== null) {
+             return false;
+         }
+ 
+         return match ($entity->kind) {
+-            'Sub-Portal' => $provider !== null && $provider->state === 'Active' && $provider->provider_id === $business,
++            'Sub-Portal' => $entity->operational_state === 'Active' && $provider !== null
++                && $provider->state === 'Active' && $provider->provider_id === $business,
+             'Main Portal' => $provider === null && DB::table('users')->where('id', $user)->exists()
+                 && DB::table('portal_installation')->where(['id' => 1, 'portal_id' => $business, 'stage' => 'ready'])->exists(),
+             default => false,
+@@ -136,19 +133,14 @@ final class EntityRoleAccess
+     }
+ 
+     /**
+-     * Action-level check. $target is the record being enforced when the caller knows it; a
+-     * record-scoped deny exception then applies only to that record. Without a target, a
+-     * record-scoped exception stays inert so it cannot unblock the action for every record.
++     * Action-level check, delegated to the central evaluator so it is the single authoritative
++     * decision point. $target is the record being enforced when the caller knows it; a record-scoped
++     * deny exception then applies only to that record. Without a target, a record-scoped exception
++     * stays inert so it cannot unblock the action for every record.
+      */
+     public function allows(string $user, string $business, string $action, ?string $target = null): bool
+     {
+-        $deny = DB::table('entity_permission_denies')->where(['user_id' => $user, 'business_id' => $business, 'action' => $action])
+-            ->where(fn (Builder $query): Builder => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
+-            ->whereNotExists(self::carvesOut('entity_permission_denies.id', $target))
+-            ->exists();
+-
+-        return ! $deny
+-            && self::permissionsFor($user, $target)->where('role.business_id', $business)->where('permission.action', $action)->exists();
++        return app(AuthorizationEvaluator::class)->decide($user, $business)->allows($action, $target);
+     }
+ 
+     public function manages(string $user, string $business): bool
+diff --git a/backend/app/Authorization/MainPortalAccess.php b/backend/app/Authorization/MainPortalAccess.php
+index aca36c2..5a5a57e 100644
+--- a/backend/app/Authorization/MainPortalAccess.php
++++ b/backend/app/Authorization/MainPortalAccess.php
+@@ -17,22 +17,41 @@ final class MainPortalAccess
+         abort_unless($this->allows((string) Auth::id(), $permission), 403);
+     }
+ 
++    /**
++     * Delegates the action-level decision to the central evaluator, so Main Portal authority is a
++     * presentation of one authoritative policy rather than an independent check. The evaluator
++     * resolves every grant source through `EffectiveGrants` (including the portal grant bound here)
++     * and fails closed on eligibility and prohibitions.
++     */
+     public function allows(string $user, string $permission): bool
+     {
+-        return $this->grantsFor($user)->where('permission', $permission)->exists();
++        $portal = $this->portalId();
++        if ($portal === '') {
++            return false;
++        }
++
++        return app(AuthorizationEvaluator::class)->decide($user, $portal)->allows($permission);
+     }
+ 
++    /**
++     * Discovery/query list of this user's Main Portal grants: governed and non-governed role grants
++     * plus direct `portal_grants`, bound to the installed portal, the active Main Portal catalogue,
++     * and overlaid with explicit prohibitions. It is the presentation counterpart of the action-level
++     * decision above and reuses the one deny predicate, so a restriction cannot be honoured by the
++     * decision but dropped from the list. Menu visibility is only a presentation of effective access.
++     */
+     public function grantsFor(string $user): Builder
+     {
+-        $roles = DB::table('users as subject')->crossJoinSub(EntityRoleAccess::permissionsFor($user), 'roles')
+-            ->where('subject.id', $user)->select('subject.id as user_id', 'roles.business_id', 'roles.action as permission');
+-        $grants = DB::table('portal_grants')->where('user_id', $user)->select('user_id', 'business_id', 'permission')->union($roles);
+-
+-        return DB::query()->fromSub($grants, 'portal_grants')
+-            ->join('portal_installation as installation', 'installation.portal_id', '=', 'portal_grants.business_id')
+-            ->where('installation.id', 1)->where('installation.stage', 'ready')->where('portal_grants.user_id', $user)
+-            ->whereIn('portal_grants.permission', array_keys(PermissionCatalogue::mainPortal()))
+-            ->whereNotExists(fn (Builder $accounts) => $accounts->selectRaw('1')->from('provider_accounts')->where('user_id', $user))
+-            ->whereNotExists(fn (Builder $accounts) => $accounts->selectRaw('1')->from('customer_accounts')->where('user_id', $user));
++        return DB::table('permission_definitions as definition')
++            ->joinSub(EffectiveGrants::for($user, $this->portalId()), 'grant', 'grant.action', '=', 'definition.code')
++            ->where('definition.active', true)
++            ->whereIn('definition.code', array_keys(PermissionCatalogue::mainPortal()))
++            ->select('grant.business_id', 'definition.code as permission');
++    }
++
++    /** The installed Main Portal business id, or an unmatchable id when installation is not ready. */
++    private function portalId(): string
++    {
++        return (string) (DB::table('portal_installation')->where('id', 1)->where('stage', 'ready')->value('portal_id') ?? '');
+     }
+ }
+diff --git a/backend/app/Authorization/OrganizationBusinessRoles.php b/backend/app/Authorization/OrganizationBusinessRoles.php
+index 2d456c3..7088b6f 100644
+--- a/backend/app/Authorization/OrganizationBusinessRoles.php
++++ b/backend/app/Authorization/OrganizationBusinessRoles.php
+@@ -9,13 +9,20 @@ use Illuminate\Support\Facades\DB;
+ 
+ final class OrganizationBusinessRoles
+ {
++    /**
++     * Applicable role grants for one user, as {business_id, action}: governed roles through
++     * `EntityRoleAccess` and non-governed Organization roles directly. Callers that need the
++     * provenance of each grant get it from `EffectiveGrants`, which unions this with the portal and
++     * provider sources.
++     */
+     public static function permissionsFor(string $user): Builder
+     {
+         return DB::table('organization_role_assignments as assignment')
+             ->join('organization_business_roles as role', 'role.id', '=', 'assignment.role_id')
+             ->join('organization_role_permissions as action', 'action.role_id', '=', 'role.id')
+             ->where('assignment.user_id', $user)->where('role.governed', false)
+-            ->select('role.business_id', 'action.action')->union(EntityRoleAccess::permissionsFor($user));
++            ->select('role.business_id', 'action.action')
++            ->unionAll(EntityRoleAccess::permissionsFor($user));
+     }
+ 
+     public static function businessKind(string $tenant, string $business): string
+diff --git a/backend/app/Authorization/ProviderAccess.php b/backend/app/Authorization/ProviderAccess.php
+index d738ba5..6b016aa 100644
+--- a/backend/app/Authorization/ProviderAccess.php
++++ b/backend/app/Authorization/ProviderAccess.php
+@@ -11,26 +11,41 @@ final class ProviderAccess
+ {
+     public const DIRECTORY = 'provider.organizations.view';
+ 
++    /**
++     * Delegates the action-level decision to the central evaluator, so Sub-Portal authority is a
++     * presentation of one authoritative policy rather than an independent check.
++     */
++    public function allows(string $user, string $business, string $action): bool
++    {
++        return app(AuthorizationEvaluator::class)->decide($user, $business)->allows($action);
++    }
++
++    /**
++     * The provider directory context this user may read, discovered through the one authoritative
++     * grant resolver. Returns null when the user holds no effective Sub-Portal directory grant.
++     */
+     public function directoryFor(string $user): ?object
+     {
+         return $this->directoryScope($user)->first(['provider.id', 'provider.professional_name']);
+     }
+ 
++    /**
++     * Query-level scope of the provider directory: the user's effective Sub-Portal directory grants
++     * through `EffectiveGrants` (direct provider grant plus role grant), bounded to an active provider
++     * relationship and an active Sub-Portal, and overlaid with explicit prohibitions. This is the list
++     * counterpart of the action-level decision, on the same deny predicate.
++     */
+     public function directoryScope(string $user): Builder
+     {
+-        $direct = DB::table('provider_account_permissions as grant')
+-            ->join('provider_accounts as account', 'account.user_id', '=', 'grant.user_id')
+-            ->where('account.user_id', $user)->select('account.provider_id as business_id', 'grant.permission as action')
+-            ->union(EntityRoleAccess::permissionsFor($user));
+-
+-        return DB::table('provider_accounts as account')
+-            ->join('business_identities as provider', 'provider.id', '=', 'account.provider_id')
+-            ->joinSub($direct, 'grant', 'grant.business_id', '=', 'provider.id')
+-            ->where('account.user_id', $user)->where('account.state', 'Active')
++        return DB::table('business_identities as provider')
++            ->join('provider_accounts as account', function ($join) use ($user): void {
++                $join->on('account.provider_id', '=', 'provider.id')
++                    ->where('account.user_id', $user)->where('account.state', 'Active');
++            })
++            ->joinSub(EffectiveGrants::for($user, null), 'grant', 'grant.business_id', '=', 'provider.id')
+             ->where('provider.kind', 'Sub-Portal')->where('provider.operational_state', 'Active')
+             ->where('grant.action', self::DIRECTORY)
+-            ->whereIn('grant.action', PermissionCatalogue::actions('Sub-Portal'))
+-            ->whereNotExists(fn ($accounts) => $accounts->selectRaw('1')->from('customer_accounts')->where('user_id', $user));
++            ->select('provider.id');
+     }
+ 
+     public static function sessionAccount(string $user): ?object
+diff --git a/docs/agent-contracts.md b/docs/agent-contracts.md
+index 3e5c231..43bfc5b 100644
+--- a/docs/agent-contracts.md
++++ b/docs/agent-contracts.md
+@@ -11,11 +11,11 @@ Run `scripts/check-agent-contracts.sh` before relying on this file. The manifest
+ - "Customer" in code means an account belonging to an Organization tenant; it is not an end buyer or shopper. Main Portal, Sub-Portal provider, and Organization customer authority are deliberately separate. A Main Portal grant is unusable when the same user has a provider or customer account; provider directory access is unusable when the user has a customer account. (`backend/app/Authorization/MainPortalAccess.php`, `backend/app/Authorization/ProviderAccess.php`)
+ - The authoritative permission definitions and entity applicability are stored in `permission_definitions` and `permission_applicability`; PHP operation checks retain stable codes. Catalogue inactivity denies effective access without deleting historical grants. The initial migration changes no assignments. (`backend/database/migrations/2026_11_24_000052_create_permission_catalogue.php`)
+ - Workspace visibility is not action authorization. `workspace-access` exposes only permitted workspace entry keys plus mapping/delegation/onboarding/provider contexts; controllers must still enforce their action permission. `null` entries in the Main Portal catalogue are action-only and must not become menu entries. (`backend/app/Authorization/PermissionCatalogue.php`, `backend/app/Http/Controllers/WorkspaceAccessController.php`)
+-- Authorization precedence (plan §6) is enforced and made VISIBLE by `AuthorizationEvaluator::decide()`: gate on `EntityRoleAccess::eligible()` first (failing closed to an `ineligible_context` decision with no allow and no precedence when membership/association/scope/account/lifecycle boundaries are not met), then union eligible positive grants (direct `customer_permissions` + governed role via `OrganizationBusinessRoles`), intersect with the applicable (stable-core) catalogue, then explicit prohibitions win. Each applicable action resolves to exactly one tier exposed as `decision.precedence[action] = {tier, reason}` — `allowed` (grant provenance: direct or role), `prohibited` (deny reason), or `bound` (applicable but not granted = default denial) — so a caller can display the effective-access explanation and override source (plan §89) instead of only an allow/deny bit. `AuthorizationDecision::precedence` defaults to `[]` so existing construction stays valid. This is read-only shadow evaluation; nothing is enforced from it yet. Its cached-decision key is `sha1(user|business_id|versionKey)`, where `versionKey()` is `catalogue=<revision>;entity=<entity_authorization_versions.version>` — the business id and the per-entity counter are included so two entities holding equal versions cannot collide in the shared cache, and so any governed mutation that bumps the entity version invalidates it. (`backend/app/Authorization/AuthorizationEvaluator.php`, `backend/app/Authorization/AuthorizationDecision.php`)
++- Authorization precedence (plan §6) is enforced and made VISIBLE by `AuthorizationEvaluator::decide()`: gate on `EntityRoleAccess::eligible()` first (failing closed to an `ineligible_context` decision with no allow and no precedence when membership/association/scope/account/lifecycle boundaries are not met), then resolve every eligible positive grant through the single resolver `EffectiveGrants::for()` — which unions ALL grant sources (direct `customer_permissions`, governed role via `EntityRoleAccess`, non-governed Organization role, Main Portal `portal_grants`, Sub-Portal `provider_account_permissions`), intersects with the active, kind-applicable catalogue, then overlays explicit prohibitions so an action that survives is both granted and not denied — then explicit prohibitions win. Each applicable action resolves to exactly one tier exposed as `decision.precedence[action] = {tier, reason}` — `allowed` (granted and not denied), `prohibited` (explicit deny reason), or `bound` (applicable but not granted = default denial) — so a caller can display the effective-access explanation and override source (plan §89) instead of only an allow/deny bit. Precedence no longer reports per-action grant provenance. `AuthorizationDecision::precedence` defaults to `[]` so existing construction stays valid. A Main Portal action-level check (`MainPortalAccess::allows`) and a governed role grant now enforce through the evaluator, while the cutover gate remains off by default and config-bounded. Its cached-decision key is `sha1(user|business_id|versionKey)`, where `versionKey()` is `catalogue=<revision>;entity=<entity_authorization_versions.version>` — the business id and the per-entity counter are included so two entities holding equal versions cannot collide in the shared cache, and so any governed mutation that bumps the entity version invalidates it. (`backend/app/Authorization/AuthorizationEvaluator.php`, `backend/app/Authorization/AuthorizationDecision.php`, `backend/app/Authorization/EffectiveGrants.php`)
+ - The evaluator cache token is `PermissionCatalogue::revision()` — a SHA-256 content hash over the authoritative state of BOTH `permission_definitions` and `permission_applicability` (ordered rows) — not a per-permission `max(version)`, which does not move when a non-maximum permission is edited. It is a content hash, not arithmetic: a deactivation bumps a definition's `version` while dropping its boolean `active`, so any sum over those columns (the previous `SUM(version)+SUM(active)+COUNT(*)`) could cancel to an unchanged token, and `SUM(active)` is not portable to PostgreSQL. Only its CHANGE signals invalidation; it is stable across runs and identical on SQLite and PostgreSQL. Its fields are serialized null-tagged and length-prefixed, so two different states cannot hash alike (notably a nullable `workspace` is distinguished as null versus the empty string). All grant/role/deny writers that change authorization-relevant state bump the per-entity version (`AuthorizationVersion::bump($business)`). Sources: `backend/app/Authorization/PermissionCatalogue.php`, `backend/app/Authorization/AuthorizationVersion.php`.
+-- Deny exceptions (plan D1) live in governed `entity_deny_exceptions` rows (`DenyExceptions`). An exception is a NARROWER-context carve-out that waives an otherwise-matching explicit deny, and only the `record` scope (bound to a `target_id`) is currently granted. Enforcement is centralized in `EntityRoleAccess::carvesOut($denyRef, ?$target)`, shared by `allows()`, `permissionsFor()` and the central evaluator: the deny blocks only when no active, unexpired `record`-scoped exception on that deny matches the exact `target_id` the caller enforces, so it stays inert at action level and can never widen into a whole-action waiver. A `selector` scope is NOT creatable and NOT honoured: the selector is an opaque name with no approved model that resolves it to a governed set of records, so its earlier whole-action waiver was an unapproved access expansion (second-review finding 5.5). Supporting selector scope properly needs an approved selector-resolution model and is tracked as outstanding work, not improvised. An exception NEVER grants an operation (the user must still hold a positive grant), never widens scope, and never lifts another user's deny. Creating/updating requires restriction-management authority (`EntityRoleAccess::manages`), blocks self-granted exceptions, is version-guarded (409), audited to `portal_events` (`authorization.deny_exception`), and requires an existing deny on the same business+user+action. Absence of an exception never denies. (`backend/app/Authorization/DenyExceptions.php`, `backend/app/Authorization/EntityRoleAccess.php`, `backend/database/migrations/2026_11_24_000056_create_entity_deny_exceptions.php`)
++- Deny exceptions (plan D1) live in governed `entity_deny_exceptions` rows (`DenyExceptions`). An exception is a NARROWER-context carve-out that waives an otherwise-matching explicit deny, and only the `record` scope (bound to a `target_id`) is currently granted. The carve-out predicate is `EntityRoleAccess::carvesOut($denyRef, ?$target)`, and it is applied by the single resolver `EffectiveGrants` (its `overlayDenies()` is the one deny predicate shared by every enforcement path, so `permissionsFor`/role grants, the action-level decision, and the discovery/query lists all overlay a restriction identically): the deny blocks only when no active, unexpired `record`-scoped exception on that deny matches the exact `target_id` the caller enforces, so it stays inert at action level and can never widen into a whole-action waiver. A `selector` scope is NOT creatable and NOT honoured: the selector is an opaque name with no approved model that resolves it to a governed set of records, so its earlier whole-action waiver was an unapproved access expansion (second-review finding 5.5). Supporting selector scope properly needs an approved selector-resolution model and is tracked as outstanding work, not improvised. An exception NEVER grants an operation (the user must still hold a positive grant), never widens scope, and never lifts another user's deny. Creating/updating requires restriction-management authority (`EntityRoleAccess::manages`), blocks self-granted exceptions, is version-guarded (409), audited to `portal_events` (`authorization.deny_exception`), and requires an existing deny on the same business+user+action. Absence of an exception never denies. (`backend/app/Authorization/DenyExceptions.php`, `backend/app/Authorization/EntityRoleAccess.php`, `backend/app/Authorization/EffectiveGrants.php`, `backend/database/migrations/2026_11_24_000056_create_entity_deny_exceptions.php`)
+ - `PUT /api/v1/authorization/permissions/{code}` is the bounded governed permission-catalogue editor (plan §7, Stream 2 Item 6). It changes ONLY a definition's presentation/lifecycle fields (`name`, `active`, `assignable`) with an `expected_version` optimistic-concurrency guard (409 on mismatch). Operation identity (`code`, `domain`, `resource`, `action`) and `permission_applicability` are immutable here; published codes/operation bindings cannot be renamed or repointed. Gated by `organization_users.manage` (Main Portal). Returned booleans are `0/1` integers (query-builder rows, no Eloquent casts), consistent with the rest of the repo. (`backend/app/Http/Controllers/PermissionCatalogueController.php`, `backend/routes/browser.php`)
+-- `GET /api/v1/authorization-context` is an additive, read-only consolidated post-login context (Stream 1). It returns identity (`id`, `code`, `email`), `account_state` and `session_valid` from `ProviderAccess::sessionAccount`, the current permission `catalogue_version` (now the `revision()` content hash string, not an integer; no frontend consumer yet), and per-business evaluator decisions (`allowed` actions, `denied`, `deny_reasons`). It is NOT an enforcement source: controllers must still enforce through the existing access classes. Guests get 401. It complements but does not replace `workspace-access`, which remains authoritative for menu entry. The central evaluator (`AuthorizationEvaluator`) is shadow-only — nothing enforces its decisions yet; any cutover is config-gated and reversible. (`backend/app/Http/Controllers/AuthorizationContextController.php`, `backend/app/Authorization/AuthorizationEvaluator.php`, `backend/app/Authorization/AuthorizationDecision.php`, `backend/routes/browser.php`)
++- `GET /api/v1/authorization-context` is an additive, read-only consolidated post-login context (Stream 1). It returns identity (`id`, `code`, `email`), `account_state` and `session_valid` from `ProviderAccess::sessionAccount`, the current permission `catalogue_version` (now the `revision()` content hash string, not an integer; no frontend consumer yet), and per-business evaluator decisions (`allowed` actions, `denied`, `deny_reasons`). It is NOT an enforcement source: controllers must still enforce through the existing access classes. Guests get 401. It complements but does not replace `workspace-access`, which remains authoritative for menu entry. The central evaluator's shadow comparison is still config-gated (off by default, bounded to listed businesses), but it is no longer purely shadow: Main Portal action-level checks and governed role grants now enforce through it (see the precedence statement above), while the rest of enforcement still flows through the domain access classes until the full cutover. (`backend/app/Http/Controllers/AuthorizationContextController.php`, `backend/app/Authorization/AuthorizationEvaluator.php`, `backend/app/Authorization/AuthorizationDecision.php`, `backend/routes/browser.php`)
+ - Organization access has two paths: Main Portal authority with `organization_users.manage`, or an active customer delegation. A delegation is valid only for the same tenant, a direct child business, an active recipient account with active association and scope, a current Main Portal issuer, its time window, and every requested allowed action. (`backend/app/Authorization/OrganizationAccessDelegation.php`)
+ 
+ - Governed roles reuse the existing role tables across all five entity kinds. They require current account membership and explicit entity scope; assigning a role does not create either. Legacy roles keep their old path, and legacy assignment endpoints reject governed roles. Use permissions and grant-authority limits are distinct. (`backend/app/Authorization/EntityRoleAccess.php`, `backend/app/Authorization/OrganizationBusinessRoles.php`, `backend/app/Http/Controllers/OrganizationRoleController.php`, `backend/database/migrations/2026_11_24_000053_generalize_entity_roles.php`)
+diff --git a/docs/agent-contracts.sha256 b/docs/agent-contracts.sha256
+index b3db3d7..b1131d1 100644
+--- a/docs/agent-contracts.sha256
++++ b/docs/agent-contracts.sha256
+@@ -1,24 +1,25 @@
+ a1c0b9287e9609f9bd14515ff10332cb464608c6ef2f3504773bf683ce96638e  backend/app/Accounts/LoginIdentity.php
+ e8b78f74dd66c503d656ad4e511a67ed1c1b1b573dc3127d2b318130d92033d2  backend/app/Accounts/SetupDelivery.php
+ d2ddb73c3442956f4e016826e3e55553cbef5dadcaf101b49e6a190eeab91be1  backend/app/Accounts/UserCode.php
+-05a44c1bde3c9bdc905973920844571cf59148d726d7e61bb41cd32def649b0b  backend/app/Authorization/MainPortalAccess.php
++05d8c4a544afe8791876ff715abec9c89b7ec137d7753afd4374a9f9f0a047c1  backend/app/Authorization/MainPortalAccess.php
+ 9d1c8151557177552699ce6e0607f5f88aeec00261415e5e05bdb1c0582b225f  backend/app/Authorization/OrganizationAccessDelegation.php
+ 6bbb2303887c88710a5ec6ca9f3aed05857fc283d6790a9e4754f90704057f37  backend/app/Authorization/PermissionCatalogue.php
+-0e842eb54f68408d0f2930701135281089db03073b092d68906da274492cddfc  backend/app/Authorization/EntityRoleAccess.php
++801009eb1b89a08e66511a411fabb7f00566271300622678f61d197a6ddd698a  backend/app/Authorization/EntityRoleAccess.php
++ceadc6c5fbfe1bbcc26bd4dfb699ba6cc44e48b1b2cc28dd437c34ce7b9a84ef  backend/app/Authorization/EffectiveGrants.php
+ 8e86b89ccc9fc6d9d1610e8e357822fed7ff11f7a4fffb2504326b7c40c8f311  backend/app/Authorization/EntityRoles.php
+ 0bd4a45b1b72ffc4a6fa43f4fcd32c1093581cb50b6b3310f85203c1566cd30c  backend/app/Authorization/CustomerPermissionGrants.php
+-6cef1211e281d9b70a655172d50601232865dea1fe2784979641c361a9d7564e  backend/app/Authorization/OrganizationBusinessRoles.php
++c513d47f1ad49b0d51032e2938efcaffacfec2f97eeaf257b0ff98fbac57f830  backend/app/Authorization/OrganizationBusinessRoles.php
+ 74a2273b77bdb688442126aa8f1aef1fdf5010a22533a3171cf075026606a883  backend/app/Http/Controllers/EntityRoleController.php
+ 77a87fe2ca03a3289d80d37499996804e6880f45013a9a3cb86334cbe3566d3f  backend/app/Http/Controllers/OrganizationRoleController.php
+ f1bece1521f68f122009054abd4ca167bdeb09597b61571a7e983583f855d008  backend/app/Http/Controllers/ProviderUserController.php
+ 952e80041adff7ca26120bc15f8f6b02840c40ac16dd2107cfbb0967873d7be3  backend/database/migrations/2026_11_24_000053_generalize_entity_roles.php
+ c9d73d716421a642993f118d0bafdefc1c35bc76083e5b4b8356c46121b9b98b  backend/app/Authorization/MappingPermissions.php
+-ab0092b95502272dc318d37e56c185aa6022ff929a9b21ee45750d3e9b56fcb2  backend/app/Authorization/CustomerBusinessAccess.php
++e94557522669e654c2f61a2650417cc1972ef51f8efa0d6ab9a552de6e040915  backend/app/Authorization/CustomerBusinessAccess.php
+ 1ac3cf9c1bd7d1a0fb275cd91039de9bd75a5ed304c4161a77e9c7beb0ddb0f7  backend/app/Authorization/OrganizationOnboardingAccess.php
+ 5b5cc838131e56c9e384a2740b555126481aae4de14cb9355a355fc8ce016905  backend/app/Authorization/OrganizationTimePresentationAccess.php
+ f5465ad7e7f019b9141221d4f5cb57d7e30488e6d8bb46315eb00a1e45492af0  backend/app/Http/Controllers/PermissionCatalogueController.php
+ 972d56d6c8a85c10d76e7ef13ba4001a881bd24242f3800cfba537809eaff024  backend/database/migrations/2026_11_24_000052_create_permission_catalogue.php
+-5aace7d926f7805f794279abf33e84307805c460fa2f7764a3bfc7f2612ed745  backend/app/Authorization/ProviderAccess.php
++42b755b802e4dbc6e3d00999aea7c761ffdcc0be121ecb45d7cffb447522c563  backend/app/Authorization/ProviderAccess.php
+ 7abf8f36970da85249421bcdcfb0f623cd011c8501791145700d8d8d07b6b8b5  backend/app/Clients/ClientActivation.php
+ 8a261e40f55777701e2389c64e3fedbfd3eec7b1e7e6eedf3bbc8f7a0875aa18  backend/app/Domain/BusinessLifecycle.php
+ ab341cdc5573fbec7d5106f9f3aaa62e96d9cd135ae2ec18afd7bc24553d37d8  backend/app/Domain/BusinessStructure.php
+diff --git a/scripts/check-agent-contracts.sh b/scripts/check-agent-contracts.sh
+index b18a969..9417aee 100755
+--- a/scripts/check-agent-contracts.sh
++++ b/scripts/check-agent-contracts.sh
+@@ -20,6 +20,7 @@ contract_sources=(
+     'backend/app/Authorization/OrganizationAccessDelegation.php'
+     'backend/app/Authorization/PermissionCatalogue.php'
+     'backend/app/Authorization/EntityRoleAccess.php'
++    'backend/app/Authorization/EffectiveGrants.php'
+     'backend/app/Authorization/EntityRoles.php'
+     'backend/app/Authorization/CustomerPermissionGrants.php'
+     'backend/app/Authorization/OrganizationBusinessRoles.php'

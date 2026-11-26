@@ -1,0 +1,27 @@
+ M backend/app/Authorization/CustomerPermissionGrants.php
+ M backend/app/Authorization/EffectiveGrants.php
+ M backend/app/Authorization/EntityRoleAccess.php
+ M backend/app/Authorization/OrganizationAccessDelegation.php
+ M backend/tests/Feature/AuditTrailTest.php
+ M backend/tests/Feature/AuthenticatorTest.php
+ M backend/tests/Feature/BillingReminderTest.php
+ M backend/tests/Feature/BusinessLifecycleTest.php
+ M backend/tests/Feature/BusinessStructureTest.php
+ M backend/tests/Feature/BusinessTimePresentationTest.php
+ M backend/tests/Feature/ClientActivationTest.php
+ M backend/tests/Feature/CommercialFoundationTest.php
+ M backend/tests/Feature/LoginIdentifiersTest.php
+ M backend/tests/Feature/OrganizationUserSetupTest.php
+ M backend/tests/Feature/PaymentRetryTest.php
+ M backend/tests/Feature/PermissionCatalogueTest.php
+ M backend/tests/Feature/ProviderAccountTest.php
+ M backend/tests/Feature/ServiceProviderMigrationTest.php
+ M backend/tests/Feature/ShadowComparisonTest.php
+ M backend/tests/Feature/SubscriptionAmendmentTest.php
+ M backend/tests/Feature/UsageMeasurementTest.php
+ M docs/agent-contracts.md
+ M docs/agent-contracts.sha256
+?? backend/tests/Feature/CrossEntityDenyIsolationTest.php
+?? backend/tests/Feature/DelegationDenyTest.php
+?? backend/tests/Feature/GrantResolverBypassTest.php
+?? backend/tests/Feature/MandatoryBoundaryTest.php

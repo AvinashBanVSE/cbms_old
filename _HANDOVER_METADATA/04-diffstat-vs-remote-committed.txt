@@ -1,0 +1,12 @@
+ .../app/Authorization/AuthorizationDecision.php    |  33 +++++++
+ .../app/Authorization/AuthorizationEvaluator.php   | 109 ++++++++-------------
+ .../app/Authorization/CustomerBusinessAccess.php   |  60 +++++++-----
+ backend/app/Authorization/EffectiveGrants.php      | 103 +++++++++++++++++++
+ backend/app/Authorization/EntityRoleAccess.php     |  58 +++++------
+ backend/app/Authorization/MainPortalAccess.php     |  41 +++++---
+ .../Authorization/OrganizationBusinessRoles.php    |   9 +-
+ backend/app/Authorization/ProviderAccess.php       |  37 ++++---
+ docs/agent-contracts.md                            |   6 +-
+ docs/agent-contracts.sha256                        |  11 ++-
+ scripts/check-agent-contracts.sh                   |   1 +
+ 11 files changed, 312 insertions(+), 156 deletions(-)

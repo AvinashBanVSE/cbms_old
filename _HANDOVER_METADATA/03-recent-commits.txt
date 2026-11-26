@@ -1,0 +1,15 @@
+2af7872 Unify grant resolution behind EffectiveGrants (plan §6)
+50d2937 docs(authz): correct validation counts and drop a nonexistent "diff checks" claim
+5aa4ed9 test(authz): assert the revision as a non-empty string, sync status numbers
+f3d01c1 fix(authz): make catalogue revision encoding injective over row states
+fa8c3a9 docs(authz): record second-review repairs and verified-closed findings
+6ef0fa2 docs(contracts): reconcile revision, versionKey and deny-exception statements
+d692fad fix(authz): close catalogue-revision collision and selector-scope waiver
+ab843f1 docs(contracts): reconcile reference for reviewed authorization repairs
+b012f2d docs(auth): refresh validation numbers and record review repairs
+712419d fix(frontend): align role-approvals with the governed approval API contract
+badd665 fix(auth): bump authorization version on grant/membership writers
+cd5de7d fix(auth): fail closed on ineligible context; use catalogue revision in context API
+a76ee8c fix(auth): close deny-exception scope, cache-isolation and catalogue-revision gaps
+5fec236 docs(demo): authorization change walkthrough visualization
+3d76445 docs(contracts): drop statements for the removed unwired scope sources

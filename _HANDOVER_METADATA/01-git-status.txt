@@ -1,0 +1,39 @@
+On branch feature/authorization-review-cleanup
+Your branch is ahead of 'origin/feature/authorization-review-cleanup' by 1 commit.
+  (use "git push" to publish your local commits)
+
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   backend/app/Authorization/CustomerPermissionGrants.php
+	modified:   backend/app/Authorization/EffectiveGrants.php
+	modified:   backend/app/Authorization/EntityRoleAccess.php
+	modified:   backend/app/Authorization/OrganizationAccessDelegation.php
+	modified:   backend/tests/Feature/AuditTrailTest.php
+	modified:   backend/tests/Feature/AuthenticatorTest.php
+	modified:   backend/tests/Feature/BillingReminderTest.php
+	modified:   backend/tests/Feature/BusinessLifecycleTest.php
+	modified:   backend/tests/Feature/BusinessStructureTest.php
+	modified:   backend/tests/Feature/BusinessTimePresentationTest.php
+	modified:   backend/tests/Feature/ClientActivationTest.php
+	modified:   backend/tests/Feature/CommercialFoundationTest.php
+	modified:   backend/tests/Feature/LoginIdentifiersTest.php
+	modified:   backend/tests/Feature/OrganizationUserSetupTest.php
+	modified:   backend/tests/Feature/PaymentRetryTest.php
+	modified:   backend/tests/Feature/PermissionCatalogueTest.php
+	modified:   backend/tests/Feature/ProviderAccountTest.php
+	modified:   backend/tests/Feature/ServiceProviderMigrationTest.php
+	modified:   backend/tests/Feature/ShadowComparisonTest.php
+	modified:   backend/tests/Feature/SubscriptionAmendmentTest.php
+	modified:   backend/tests/Feature/UsageMeasurementTest.php
+	modified:   docs/agent-contracts.md
+	modified:   docs/agent-contracts.sha256
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	backend/tests/Feature/CrossEntityDenyIsolationTest.php
+	backend/tests/Feature/DelegationDenyTest.php
+	backend/tests/Feature/GrantResolverBypassTest.php
+	backend/tests/Feature/MandatoryBoundaryTest.php
+
+no changes added to commit (use "git add" and/or "git commit -a")
