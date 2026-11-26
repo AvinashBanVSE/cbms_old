@@ -15,7 +15,12 @@ return new class extends Migration
             $table->string('kind');
             $table->string('legal_name')->nullable();
             $table->string('professional_name');
-            $table->foreignUuid('parent_id')->nullable()->constrained('business_identities');
+            $table->uuid('parent_id')->nullable();
+        });
+        // Postgres creates the primary key after the CREATE TABLE command, so a self-referencing
+        // foreign key emitted inside the same create cannot yet see it. Add it once the PK exists.
+        Schema::table('business_identities', function (Blueprint $table): void {
+            $table->foreign('parent_id')->references('id')->on('business_identities');
         });
         Schema::create('ownership_holders', function (Blueprint $table): void {
             $table->uuid('id')->primary();
