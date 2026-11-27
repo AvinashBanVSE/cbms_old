@@ -30,6 +30,10 @@ export function denyAdministrationPath(business: string): string {
   return `entities/${encodeURIComponent(business)}/roles/denies`
 }
 
+export function denyCandidatesPath(business: string, page: number, search: string): string {
+  return `entities/${encodeURIComponent(business)}/roles/denies/candidates?page=${page}&search=${encodeURIComponent(search)}`
+}
+
 export function denyRowPath(business: string, deny: string): string {
   return `entities/${encodeURIComponent(business)}/roles/denies/${encodeURIComponent(deny)}`
 }

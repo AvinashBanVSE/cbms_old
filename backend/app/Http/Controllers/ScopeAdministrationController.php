@@ -17,6 +17,7 @@ final class ScopeAdministrationController
     private function actor(): string
     {
         abort_unless(Auth::check(), 401);
+
         return (string) Auth::id();
     }
 
@@ -24,18 +25,21 @@ final class ScopeAdministrationController
     {
         $id = DB::table('users')->where('code', $code)->value('id');
         abort_if($id === null, 404, 'User not found.');
+
         return (string) $id;
     }
 
     public function anchors(Request $request): JsonResponse
     {
         $data = $request->validate(['search' => 'nullable|string|max:100']);
+
         return response()->json($this->scopes->anchors($this->actor(), $data['search'] ?? ''))->header('Cache-Control', 'no-store');
     }
 
     public function show(string $code): JsonResponse
     {
         $actor = $this->actor();
+
         return response()->json($this->scopes->show($actor, $this->user($code)))->header('Cache-Control', 'no-store');
     }
 
@@ -51,6 +55,7 @@ final class ScopeAdministrationController
             'reviewers' => 'missing', 'independent_reviewers' => 'missing',
         ]);
         $result = $this->scopes->request($actor, $this->user($code), $data);
+
         return response()->json($result, ($result['status'] ?? null) === 'pending' ? 202 : 200);
     }
 
@@ -63,6 +68,7 @@ final class ScopeAdministrationController
     {
         $actor = $this->actor();
         $data = $request->validate(['decision' => 'required|in:approve,reject']);
+
         return response()->json($this->scopes->decide($actor, $anchor, $change, $data['decision']));
     }
 
@@ -70,6 +76,7 @@ final class ScopeAdministrationController
     {
         $actor = $this->actor();
         $data = $request->validate(['business_id' => 'required|uuid', 'expected_version' => 'required|integer|min:0', 'reason' => 'required|string|max:1000']);
+
         return response()->json($this->scopes->exclude($actor, $this->user($code), $data['business_id'], (int) $data['expected_version'], $data['reason']));
     }
 }

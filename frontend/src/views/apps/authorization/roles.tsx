@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -13,11 +14,14 @@ import { NotificationSettings } from './notification-settings'
 
 type Role = { id: string; name: string; version: number; archived: boolean; actions: string[]; grant_actions: string[] }
 type Catalogue = { data: string[]; removable: string[]; can_set_grant_limits: boolean; labels: Record<string, string>; inactive: string[] }
+
 export function LiveRolesApp() {
   const [entity, setEntity] = useState<Entity | null>(null)
   const [busy, setBusy] = useState(false)
+
   return <div className='space-y-4'><Card><CardHeader><CardTitle>Entity roles</CardTitle></CardHeader><CardContent className='space-y-4'><EntityPicker value={entity} onChange={setEntity} disabled={busy} />{entity && <RoleEditor key={entity.id} entity={entity} busy={busy} setBusy={setBusy} />}</CardContent></Card><LocalApprovalPolicies /><NotificationSettings /><Card><CardContent className='space-y-4'><AccessOperations /></CardContent></Card></div>
 }
+
 function RoleEditor({ entity, busy, setBusy }: { entity: Entity; busy: boolean; setBusy: (value: boolean) => void }) {
   const path = `entities/${entity.id}/roles`
   const [page, setPage] = useState(1)
@@ -38,20 +42,30 @@ function RoleEditor({ entity, busy, setBusy }: { entity: Entity; busy: boolean; 
   const [sourcePage, setSourcePage] = useState(1)
   const sourceRoles = usePage<Page<Role>>(source ? `entities/${source.id}/roles?page=${sourcePage}` : null, revision)
   const [sourceRole, setSourceRole] = useState<Role | null>(null)
+
   function select(r: Role | null) { setRole(r); setName(r?.name ?? ''); setActions(r?.actions ?? []); setLimits(r?.grant_actions ?? []); setAssignmentPage(1); setEmergency(false) }
+
   async function execute(operation: () => Promise<unknown>, reset = false) {
     setBusy(true); setMessage('')
-    try { const result = await operation() as { status?: string }; setMessage(result?.status === 'pending' ? 'Submitted for approval.' : 'Saved.'); if (reset) select(null); setRevision(v => v + 1) }
+
+    try { const result = await operation() as { status?: string };
+
+ setMessage(result?.status === 'pending' ? 'Submitted for approval.' : 'Saved.'); if (reset) select(null); setRevision(v => v + 1) }
     catch (error) { setMessage(error instanceof Error ? error.message : String(error)) }
     finally { setBusy(false) }
   }
+
   const membershipFrozen = role !== null && [...role.actions, ...role.grant_actions].some(action => catalogue.data?.inactive.includes(action))
+
   function canToggle(action: string, selected: string[], original: string[]) {
     if (busy || !catalogue.data || catalogue.data.inactive.includes(action)) return false
     if (selected.includes(action)) return !original.includes(action) || catalogue.data.removable.includes(action)
+
     return original.includes(action) || catalogue.data.data.includes(action)
   }
+
   function toggle(list: string[], action: string, update: (v: string[]) => void) { update(list.includes(action) ? list.filter(a => a !== action) : [...list, action]) }
+
   return <div className='space-y-4'>
     {(roles.error || catalogue.error) && <p role='alert'>{roles.error || catalogue.error}</p>}
     <div className='flex flex-wrap gap-2'><Button variant='outline' disabled={busy} onClick={() => select(null)}>New role</Button>{roles.data?.data.map(r => <Button key={r.id} variant={role?.id === r.id ? 'default' : 'outline'} disabled={busy || r.archived} onClick={() => select(r)}>{r.name}</Button>)}</div><Pager page={page} setPage={setPage} data={roles.data} />

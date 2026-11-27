@@ -10,8 +10,8 @@ use App\Authorization\MainPortalAccess;
 use App\Domain\BusinessLifecycle;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Pagination\Paginator;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -60,6 +60,7 @@ final class BusinessLifecycleController
                 break;
             }
         }
+
         return response()->json(new Paginator($rows, 30, $page, ['path' => Paginator::resolveCurrentPath()]))->header('Cache-Control', 'no-store');
     }
 
@@ -144,8 +145,10 @@ final class BusinessLifecycleController
         $approvals = new Paginator($rows->slice(($page - 1) * 30, 31)->values(), 30, $page, ['path' => Paginator::resolveCurrentPath()]);
         $approvals->through(function (array $row): array {
             $row['expires_at'] = $row['expires_at'] === null ? null : CarbonImmutable::parse($row['expires_at'])->toISOString();
+
             return $row;
         });
+
         return response()->json($approvals)->header('Cache-Control', 'no-store');
     }
 

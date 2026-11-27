@@ -1,6 +1,7 @@
 'use client'
 
 import { useRef, useState } from 'react'
+
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -27,17 +28,21 @@ export function LivePermissionsApp() {
   const [failure, setFailure] = useState('')
   const submitting = useRef(false)
   const refresh = () => { setSelected(null); setRevision(value => value + 1) }
+
   async function run(action: () => Promise<string>) {
     if (submitting.current) return
     submitting.current = true
     setBusy(true)
     setMessage('')
     setFailure('')
+
     try { setMessage(await action()) }
     catch (e) { setFailure(e instanceof Error ? e.message : String(e)) }
     finally { refresh(); submitting.current = false; setBusy(false) }
   }
+
   const rows = data?.data.filter(row => row.name.toLowerCase().includes(search.toLowerCase())) ?? []
+
   return <Card>
     <CardHeader><CardTitle>Permission catalogue</CardTitle></CardHeader>
     <CardContent className='space-y-4'>
@@ -85,14 +90,17 @@ export function LocalApprovalPolicies() {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const submitting = useRef(false)
+
   async function run(action: () => Promise<string>) {
     if (submitting.current) return
     submitting.current = true
     setBusy(true)
+
     try { setMessage(await action()) }
     catch (error) { setMessage(error instanceof Error ? error.message : String(error)) }
     finally { submitting.current = false; setBusy(false); setRevision(value => value + 1) }
   }
+
   return <Card><CardContent className='space-y-4'><AccessPolicySection revision={revision} busy={busy} run={run} /><ConfigurationApprovalSection /><BusinessLifecycleSettings /><p role='status'>{message}</p></CardContent></Card>
 }
 
@@ -111,22 +119,29 @@ function ConfigurationApprovalSection() {
   const path = entity ? configurationRequestsPath(entity.id, operation) : null
   const queue = usePage<ConfigurationRequest[]>(path, revision)
   const recoveryPath = operation === 'account_recovery' && entity?.can_execute ? recoverySubmissionPath(entity) : null
+
   async function recover() {
     if (!recoveryPath || submitting.current) return
     submitting.current = true; setBusy(true); setMessage('')
+
     try {
       setMessage(recoverySubmissionResult(await api<{status?: string; delivery?: string}>(recoveryPath, 'POST', {code, reason: reason.trim(), replace_authenticator: replace})))
       setCode(''); setReason(''); setReplace(false)
     } catch (error) { setMessage(error instanceof Error ? error.message : String(error)) }
     finally { submitting.current = false; setBusy(false); setRevision(v => v + 1) }
   }
+
   async function decide(id: string, decision: 'approve' | 'reject') {
     if (!path || submitting.current) return
     submitting.current = true; setBusy(true); setMessage('')
-    try { const result = await api<{ status: string; delivery?: string }>(`${path}/${encodeURIComponent(id)}/decision`, 'POST', { decision }); setMessage(result.delivery ? recoverySubmissionResult(result) : approvalResult(result.status)) }
+
+    try { const result = await api<{ status: string; delivery?: string }>(`${path}/${encodeURIComponent(id)}/decision`, 'POST', { decision });
+
+ setMessage(result.delivery ? recoverySubmissionResult(result) : approvalResult(result.status)) }
     catch (error) { setMessage(error instanceof Error ? error.message : String(error)) }
     finally { submitting.current = false; setBusy(false); setRevision(v => v + 1) }
   }
+
   return <section className='space-y-3 border-t pt-4'>
     <h2 className='font-medium'>Operation approval requests</h2>
     <label className='block text-sm'>Operation<select className='block w-full rounded border bg-background p-2' disabled={busy} value={operation} onChange={e => { setOperation(e.target.value as TypedApprovalOperation); setEntity(null); setCode(''); setReason(''); setReplace(false); setMessage('') }}>
@@ -159,6 +174,7 @@ function AccessPolicySection({ revision, busy, run }: PolicySectionProps) {
   const [binding, setBinding] = useState<{ business: string; operation: PolicyEditorOperation } | null>(null)
   const path = binding ? accessPolicyPath(binding.business, binding.operation) : null
   const capabilities = usePage<CataloguePolicy>(path, revision)
+
   return <section className='space-y-3 border-t pt-4'>
     <h2 className='font-medium'>Operation and configuration approval policies</h2>
     <form className='space-y-2' onSubmit={event => { event.preventDefault(); if (!busy && businessInput) setBinding({ business: businessInput.id, operation }) }}>
@@ -182,6 +198,7 @@ function AccessSources({ path, governingEditable, revision, busy, run }: PolicyS
   const creating = selection === 'new'
   const binding = current ? sourceBinding(current.source, current.user_id ?? current.role_id ?? '', current.id) : sourceBinding(kind, subject?.id ?? '')
   const validSubject = current || !['user', 'role'].includes(kind) || subject !== null
+
   return <section className='space-y-3 rounded border p-3'>
     <h3 className='font-medium'>Governing and subject policy sources</h3>
     {sources.loading && <p>Loading sources…</p>}{sources.error && <p role='alert'>{sources.error}</p>}
@@ -197,7 +214,11 @@ function AccessSources({ path, governingEditable, revision, busy, run }: PolicyS
       {(kind === 'user' || kind === 'role') && <PolicySubjectPicker key={`${path}:${kind}`} path={path} kind={kind} value={subject} onChange={setSubject} disabled={busy} revision={revision} />}
     </div>}
     {(current || (creating && validSubject)) && <PolicyEditor key={`${selection}:${kind}:${subject?.id ?? ''}:${current?.version ?? 0}:${revision}`} policy={current ?? { version: 0, stages: [], expiry_minutes: null }} catalogue={false} policyPath={path} busy={busy} title={`${binding.source} source`} onSave={proposal => void run(async () => {
-      const result = await api<CatalogueResponse>(accessSourcesPath(path), 'PUT', { ...proposal, ...binding }); setSelection(null); return cataloguePolicySubmissionResult(result)
+      const result = await api<CatalogueResponse>(accessSourcesPath(path), 'PUT', { ...proposal, ...binding });
+
+ setSelection(null);
+
+ return cataloguePolicySubmissionResult(result)
     })} />}
     {selection && <Button type='button' variant='outline' disabled={busy} onClick={() => setSelection(null)}>Close source editor</Button>}
     <p className='text-sm text-muted-foreground'>Inherited sources belong to the installed Main Portal or an authorized structural Organization parent. The server derives your governing entity and validates the exact child and subject jurisdiction. Source changes, including explicit user no-approval policies, require independent review only when the approval policy change configuration requires it.</p>
@@ -208,6 +229,7 @@ function PolicySubjectPicker({ path, kind, value, onChange, disabled, revision }
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
   const subjects = usePage<Page<PolicySubject>>(accessSubjectsPath(path, kind, search, page), revision)
+
   return <div className='space-y-2'>
     <label className='block text-sm'>Search by {kind === 'user' ? 'user code' : 'role name'}<Input disabled={disabled} maxLength={100} value={search} onChange={event => { setSearch(event.target.value); setPage(1) }} /></label>
     {value && <p className='text-sm'>Selected: {value.label}</p>}
@@ -224,6 +246,7 @@ function PolicySection({ path, title, catalogue, revision, busy, run }: PolicySe
   const [policyOpen, setPolicyOpen] = useState(false)
   const policy = usePage<CataloguePolicy>(policyOpen ? path : null, revision)
   const policyQueue = usePage<CataloguePolicyRequest[]>(policyApprovalsPath(path), revision)
+
   return <section className='space-y-3 border-t pt-4'>
         <h2 className='font-medium'>{title}</h2>
         <Button variant='outline' disabled={busy} onClick={() => setPolicyOpen(value => !value)}>{policyOpen ? 'Close policy editor' : 'Open policy editor'}</Button>
@@ -262,6 +285,7 @@ function Editor({ row, busy, onCancel, onSave }: { row: Permission; busy: boolea
   const [assignable, setAssignable] = useState(Boolean(row.assignable))
   const [reason, setReason] = useState('')
   const reasonRequired = catalogueReasonRequired(row, active, assignable)
+
   return <form className='space-y-3 rounded border p-3' onSubmit={event => { event.preventDefault(); if (!busy && (!reasonRequired || reason.trim())) onSave(name, active, assignable, reason) }}>
     <h2 className='font-medium'>Edit {row.name} · Version {row.version}</h2>
     <fieldset disabled={busy} className='space-y-3'>
@@ -294,7 +318,9 @@ function PolicyEditor({ policy, catalogue, policyPath, busy, onSave, title = 'Bu
   const [confirmed, setConfirmed] = useState(false)
   const [cancel, setCancel] = useState(false)
   const canCancel = policy.cancel_pending_editable === true
+
   function update(index: number, patch: Partial<{ required: number; reviewers: string; reviewer_roles: string }>) { setConfirmed(false); setStages(old => old.map((stage, i) => i === index ? { ...stage, ...patch } : stage)) }
+
   return <form className='space-y-3 rounded border p-3' onSubmit={event => { event.preventDefault(); if (!busy && confirmed) onSave({ ...cataloguePolicyProposal(policy, stages.map(stage => ({ required: stage.required, reviewers: reviewerIds(stage.reviewers), reviewer_roles: reviewerIds(stage.reviewer_roles) })), expiry, reason), risk_confirmed: true, ...policyCancellationFields(policy, cancel) }) }}>
     <h3 className='font-medium'>{title} · Version {policy.version}</h3>
     <fieldset disabled={busy} className='space-y-3'>

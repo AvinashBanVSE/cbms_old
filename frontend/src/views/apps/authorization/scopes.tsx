@@ -1,6 +1,7 @@
 'use client'
 
 import { useRef, useState } from 'react'
+
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
@@ -21,6 +22,7 @@ export function LiveScopesApp() {
   const [message, setMessage] = useState('')
   const { data, error, loading } = usePage<ScopeData>(code ? `authorization/scopes/users/${encodeURIComponent(code)}` : null, revision)
   const refresh = () => setRevision(v => v + 1)
+
   return <div className='space-y-4'>
     <Card><CardHeader><CardTitle>Assigned scope</CardTitle></CardHeader><CardContent className='space-y-4'>
       <form className='flex gap-2' onSubmit={e => { e.preventDefault(); setMessage(''); setCode(input); refresh() }}>
@@ -41,22 +43,28 @@ function Editor({ code, data, busy, setBusy, refresh, setMessage }: { code: stri
   const [failure, setFailure] = useState('')
   const submitting = useRef(false)
   const change = (field: 'targets' | 'exclusions' | 'kinds', value: string) => setProfile(p => ({ ...p, [field]: p[field].includes(value) ? p[field].filter(v => v !== value) : [...p[field], value] }))
+
   async function run(action: () => Promise<string>) {
     if (busy || submitting.current || !reason.trim()) return
     submitting.current = true; setBusy(true); setFailure(''); setMessage('')
+
     try { setMessage(await action()); refresh() }
     catch (e) { setFailure(e instanceof Error ? e.message : String(e)) }
     finally { submitting.current = false; setBusy(false) }
   }
+
   function submit() {
     void run(async () => accessChangeResult((await api<{ status: string }>(`authorization/scopes/users/${encodeURIComponent(code)}/changes`, 'POST', scopeProposal(profile, reason))).status))
   }
+
   function exclude(id: string) {
     void run(async () => {
       const result = await api<{ excluded: boolean }>(`authorization/scopes/users/${encodeURIComponent(code)}/exclude`, 'POST', { business_id: id, expected_version: profile.version, reason: reason.trim() })
+
       return result.excluded === true ? 'Scope exclusion applied.' : 'Unexpected response. Refresh before retrying.'
     })
   }
+
   return <div className='space-y-3'>
     <p>User {code} · Profile version {profile.version}</p>
     <p className='text-sm text-muted-foreground'>Scope does not grant permissions. Configured reviewers are selected by the approval policy, not the requester.</p>
@@ -87,13 +95,16 @@ function ScopeQueue({ busy, setBusy, revision, refresh }: { busy: boolean; setBu
   const submitting = useRef(false)
   const path = entity ? `authorization/scopes/entities/${encodeURIComponent(entity.id)}/approvals` : null
   const { data, error, loading } = usePage<Page<Change>>(path ? `${path}?page=${page}` : null, revision)
+
   async function decide(row: Change, decision: 'approve' | 'reject') {
     if (!path || busy || submitting.current || row.can_decide !== true) return
     submitting.current = true; setBusy(true); setMessage(''); setFailure('')
+
     try { setMessage(approvalResult((await api<{ status: string }>(`${path}/${encodeURIComponent(row.id)}`, 'POST', { decision })).status)) }
     catch (e) { setFailure(e instanceof Error ? e.message : String(e)) }
     finally { refresh(); submitting.current = false; setBusy(false) }
   }
+
   return <Card><CardHeader><CardTitle>Scope approvals</CardTitle></CardHeader><CardContent className='space-y-3'>
     <EntityPicker discoveryPath='authorization/scopes/anchors' value={entity} disabled={busy} onChange={v => { setEntity(v); setPage(1); setMessage(''); setFailure('') }} />
     <Button variant='outline' disabled={busy || !entity} onClick={refresh}>Refresh</Button>

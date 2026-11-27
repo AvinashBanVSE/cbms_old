@@ -5,10 +5,13 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api, usePage } from './client'
-import type { Page } from './client'
+import type { Entity, Page } from './client'
 import { permissionNames } from './access-operation-contract'
-import { denyAdministrationPath, denyExceptionPath, denyExceptionRowPath, denyExpiryPath, denyRowPath } from './restriction-contract'
+import { denyAdministrationPath, denyCandidatesPath, denyExceptionPath, denyExceptionRowPath, denyExpiryPath, denyRowPath } from './restriction-contract'
 import type { DenyExceptionRow, DenyRow } from './restriction-contract'
+
+type Candidate = { id: string; label: string }
+type RoleCatalogue = { data: string[]; labels: Record<string, string>; deniable: string[]; inactive: string[] }
 
 function restrictionResult(result: { status?: string }): string {
   switch (result.status) {
@@ -24,9 +27,11 @@ function futureExpiry(value: string): boolean {
 }
 
 // AUTH-15: the manager's restriction administration. Each write goes through the central
-// restriction writer, so removal/expiry/exception may land in independent review or execute
-// directly depending on the configured policy — the component never decides authority itself.
-export function RestrictionAdministration({ business, labels, busy, setBusy }: { business: string; labels: Record<string, string>; busy: boolean; setBusy: (value: boolean) => void }) {
+// restriction writer, so creation/removal/expiry/exception may land in independent review or
+// execute directly depending on the configured policy — the component never decides authority itself.
+export function RestrictionAdministration({ entity, catalogue, busy, setBusy }: { entity: Entity; catalogue?: RoleCatalogue; busy: boolean; setBusy: (value: boolean) => void }) {
+  const labels = catalogue?.labels ?? {}
+  const business = entity.id
   const [revision, setRevision] = useState(0)
   const denials = usePage<Page<DenyRow>>(denyAdministrationPath(business), revision)
   const exceptions = usePage<Page<DenyExceptionRow>>(denyExceptionPath(business), revision)
@@ -38,9 +43,47 @@ export function RestrictionAdministration({ business, labels, busy, setBusy }: {
   const [targetId, setTargetId] = useState('')
   const [targetIds, setTargetIds] = useState('')
 
+  // Initial Direct Deny creation operates on an eligible user who does not already hold a deny
+  // for the chosen action; it is a separate surface from managing an existing deny row.
+  const [createPage, setCreatePage] = useState(1)
+  const [createSearch, setCreateSearch] = useState('')
+  const [createTarget, setCreateTarget] = useState<Candidate | null>(null)
+  const [createAction, setCreateAction] = useState('')
+  const [createReason, setCreateReason] = useState('')
+  const candidates = usePage<Page<Candidate>>(denyCandidatesPath(business, createPage, createSearch), revision)
+
   function refresh() { setRevision(value => value + 1) }
 
   function select(id: string | null) { setSelected(id); setReason(''); setExpiry(''); setTargetId(''); setTargetIds('') }
+
+  // Initial Direct Deny creation: only offered for an eligible user with no existing deny row for
+  // the chosen action. If a row already exists the backend rejects it and the existing-row
+  // management surface is the correct path.
+  function createDeny() {
+    if (!createTarget || !createAction || !createReason.trim() || createClash()) return
+
+    void run(async () => {
+      await api<{ id?: string; denied?: boolean }>(denyAdministrationPath(business), 'POST', {
+        user_id: createTarget.id, action: createAction, reason: createReason.trim(),
+      })
+
+      setCreateTarget(null); setCreateAction(''); setCreateReason('')
+
+      return { status: 'executed' }
+    })
+  }
+
+  // Creation is for a user who does not already hold this restriction; a duplicate belongs to the
+  // existing-row management surface below, and the backend enforces the same invariant.
+  function createClash(): boolean {
+    if (!createTarget || !createAction) return false
+
+    if (!denials.data?.data.some(row => row.user_id === createTarget.id && row.action === createAction)) return false
+
+    setMessage('That user already has this restriction. Manage the existing restriction instead.')
+
+    return true
+  }
 
   async function run(operation: () => Promise<{ status?: string }>) {
     setBusy(true); setMessage('')
@@ -73,6 +116,34 @@ export function RestrictionAdministration({ business, labels, busy, setBusy }: {
     <p className='text-sm text-muted-foreground'>Waivers apply only to an existing restriction. Removal and expiry go through independent review when policy requires it.</p>
     {message && <p role='status'>{message}</p>}
     {denials.error && <p role='alert'>{denials.error}</p>}
+
+    <fieldset className='space-y-2 rounded border p-3' disabled={busy}>
+      <legend className='text-sm font-medium'>Create a Direct Deny</legend>
+      <p className='text-sm text-muted-foreground'>Apply a new restriction to an eligible user who does not already hold one for the chosen permission.</p>
+      <label className='block text-sm'>Find eligible user
+        <Input aria-label='Find user code' placeholder='Search user code' maxLength={100} value={createSearch} disabled={busy}
+          onChange={e => { setCreateSearch(e.target.value); setCreatePage(1); setCreateTarget(null) }} />
+      </label>
+      {candidates.error && <p role='alert'>{candidates.error}</p>}{candidates.loading && <p>Loading eligible users…</p>}
+      <label className='block text-sm'>Eligible user
+        <select className='block w-full rounded border bg-background p-2' disabled={busy || candidates.loading}
+          value={candidates.data?.data.some(row => row.id === createTarget?.id) ? createTarget?.id : ''}
+          onChange={e => setCreateTarget(candidates.data?.data.find(row => row.id === e.target.value) ?? null)}>
+          <option value=''>Choose user</option>
+          {candidates.data?.data.map(row => <option key={row.id} value={row.id}>{row.label}</option>)}
+        </select>
+      </label>
+      <label className='block text-sm'>Permission
+        <select className='block w-full rounded border bg-background p-2' disabled={busy} value={createAction} onChange={e => setCreateAction(e.target.value)}>
+          <option value=''>Choose permission</option>
+          {(catalogue?.deniable ?? []).map(action => <option key={action} value={action}>{labels[action] ?? action}{catalogue?.inactive.includes(action) ? ' (Inactive · retained)' : ''}</option>)}
+        </select>
+      </label>
+      <label className='block text-sm'>Restriction reason
+        <Input maxLength={1000} disabled={busy} value={createReason} onChange={e => setCreateReason(e.target.value)} />
+      </label>
+      <Button type='button' size='sm' disabled={busy || !createTarget || !createAction || !createReason.trim()} onClick={createDeny}>Create restriction</Button>
+    </fieldset>
 
     <div className='space-y-2'>{denials.data?.data.length === 0 && <p className='text-sm'>No active restrictions on this business.</p>}
       {denials.data?.data.map(deny => <div key={deny.id} className='space-y-2 rounded border p-3 text-sm'>

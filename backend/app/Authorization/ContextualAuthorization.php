@@ -10,6 +10,7 @@ final class ContextualAuthorization
     public function mapping(string $mappingId): ?MappingContextPolicy
     {
         $type = TrustedMappingContext::activeType($mappingId);
+
         return $this->mappingType($type);
     }
 

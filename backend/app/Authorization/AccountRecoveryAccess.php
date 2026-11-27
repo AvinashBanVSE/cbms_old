@@ -43,6 +43,7 @@ final class AccountRecoveryAccess
     public function providerAuthority(string $actor): string
     {
         abort_unless($this->portal->allows($actor, 'provider_users.manage'), 403);
+
         return 'main';
     }
 

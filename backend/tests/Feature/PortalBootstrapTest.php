@@ -5,12 +5,18 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Accounts\PortalOwnerRecovery;
+use App\Authorization\EntityRoles;
 use App\Authorization\MainPortalAccess;
-use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Crypt;
+use App\Authorization\ScopeAdministration;
 use Illuminate\Contracts\Validation\UncompromisedVerifier;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Tests\TestCase;
 
 final class PortalBootstrapTest extends TestCase
@@ -188,7 +194,7 @@ Broken,123,Bad,Invalid
         try {
             app(PortalOwnerRecovery::class)->execute($code, 'password', $credentials['password']);
             $this->fail('Previous password must not be reused.');
-        } catch (\Illuminate\Validation\ValidationException) {
+        } catch (ValidationException) {
             $this->assertDatabaseHas('portal_installation', ['owner_user_id' => $owner, 'owner_session_version' => 1]);
         }
         app(PortalOwnerRecovery::class)->execute($code, 'mfa');
@@ -200,7 +206,7 @@ Broken,123,Bad,Invalid
     public function test_last_live_administrator_can_be_restricted_when_console_recovery_is_viable(): void
     {
         [$code, $owner, $portal] = $this->installedOwner();
-        $manager = (string) \Illuminate\Support\Str::uuid7();
+        $manager = (string) Str::uuid7();
         DB::table('users')->insert(['id' => $manager, 'code' => 'ZX9876', 'email' => 'restriction-manager@example.test', 'password' => 'unused']);
         DB::table('entity_user_scopes')->insert(['user_id' => $manager, 'business_id' => $portal]);
         foreach (['entity_roles.manage', 'authorization_scope.manage'] as $permission) {
@@ -210,7 +216,7 @@ Broken,123,Bad,Invalid
         $recovery = app(PortalOwnerRecovery::class);
         $this->assertTrue($access->hasAdministrativePath());
         $this->assertTrue($recovery->hasRecoverableAdministrativePath());
-        app(\App\Authorization\EntityRoles::class)->deny($manager, $portal, $owner, MainPortalAccess::ADMINISTRATION_PERMISSION, 'Compromised authority', null);
+        app(EntityRoles::class)->deny($manager, $portal, $owner, MainPortalAccess::ADMINISTRATION_PERMISSION, 'Compromised authority', null);
         $this->assertFalse($access->hasAdministrativePath());
         $this->assertTrue($access->hasAdministrativeOrRecoveryPath());
         $this->assertFalse($access->allows($owner, MainPortalAccess::ADMINISTRATION_PERMISSION));
@@ -220,7 +226,7 @@ Broken,123,Bad,Invalid
         $this->assertFalse($access->allows($owner, MainPortalAccess::ADMINISTRATION_PERMISSION));
         $recovery->execute($code, 'restore');
         $this->assertTrue($access->allows($owner, MainPortalAccess::ADMINISTRATION_PERMISSION));
-        app(\App\Authorization\ScopeAdministration::class)->exclude($manager, $owner, $portal, 0, 'Restrict compromised scope');
+        app(ScopeAdministration::class)->exclude($manager, $owner, $portal, 0, 'Restrict compromised scope');
         $this->assertFalse($access->hasAdministrativePath());
         $this->assertTrue($access->hasAdministrativeOrRecoveryPath());
         $recovery->execute($code, 'authority');
@@ -231,12 +237,12 @@ Broken,123,Bad,Invalid
     {
         [$code, $owner, $portal] = $this->installedOwner();
         $action = MainPortalAccess::ADMINISTRATION_PERMISSION;
-        $roles = app(\App\Authorization\EntityRoles::class);
-        $manager = (string) \Illuminate\Support\Str::uuid7();
+        $roles = app(EntityRoles::class);
+        $manager = (string) Str::uuid7();
         DB::table('users')->insert(['id' => $manager, 'code' => 'ZX9876', 'email' => 'restriction-manager@example.test', 'password' => 'unused']);
         DB::table('entity_user_scopes')->insert(['user_id' => $manager, 'business_id' => $portal]);
         DB::table('portal_grants')->insert(['user_id' => $manager, 'business_id' => $portal, 'permission' => 'entity_roles.manage']);
-        $role = (string) \Illuminate\Support\Str::uuid7();
+        $role = (string) Str::uuid7();
         DB::table('organization_business_roles')->insert(['id' => $role, 'business_id' => $portal, 'name' => 'Administration']);
         DB::table('organization_role_permissions')->insert(['role_id' => $role, 'action' => $action]);
         DB::table('organization_role_assignments')->insert(['role_id' => $role, 'user_id' => $owner]);
@@ -245,7 +251,7 @@ Broken,123,Bad,Invalid
         try {
             $roles->revoke($manager, $portal, $role, $owner, 'Compromised role', emergency: true);
             $this->fail('The last recoverable grant must not be removed.');
-        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $exception) {
+        } catch (HttpExceptionInterface $exception) {
             $this->assertSame(409, $exception->getStatusCode());
         }
         $this->assertDatabaseHas('organization_role_assignments', ['role_id' => $role, 'user_id' => $owner]);
@@ -288,8 +294,7 @@ Broken,123,Bad,Invalid
         $this->assertSame([MainPortalAccess::ADMINISTRATION_PERMISSION], DB::table('portal_grants')->where('user_id', $owner)->pluck('permission')->all());
         $this->assertDatabaseHas('entity_user_scopes', ['user_id' => $owner, 'business_id' => $portal]);
         DB::table('permission_definitions')->where('code', MainPortalAccess::ADMINISTRATION_PERMISSION)->update(['active' => false]);
-        $this->expectException(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+        $this->expectException(HttpException::class);
         app(PortalOwnerRecovery::class)->execute($code, 'authority');
     }
-
 }

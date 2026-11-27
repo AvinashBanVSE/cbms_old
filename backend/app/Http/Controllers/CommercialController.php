@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Authorization\MainPortalAccess;
+use App\Commercial\EffectiveEntitlements;
 use App\Commercial\SubscriptionAddOns;
 use App\Commercial\SubscriptionAmendment;
 use App\Commercial\SubscriptionCoverage;
@@ -321,7 +322,8 @@ final class CommercialController
     public function effectiveEntitlements(string $business): JsonResponse
     {
         $this->access->requirePermission('commercial.manage');
-        return response()->json(app(\App\Commercial\EffectiveEntitlements::class)->forBusiness($business))->header('Cache-Control', 'no-store');
+
+        return response()->json(app(EffectiveEntitlements::class)->forBusiness($business))->header('Cache-Control', 'no-store');
     }
 
     /** Record consumption against a Usage Limit for a covered business (§14.5). */

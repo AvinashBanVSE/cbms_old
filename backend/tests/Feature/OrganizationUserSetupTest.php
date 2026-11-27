@@ -4,21 +4,28 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Accounts\AccountLifecycle;
+use App\Accounts\BusinessOwnerAccounts;
 use App\Accounts\SetupDelivery;
 use App\Approval\ApprovalPolicyChanges;
 use App\Approval\ApprovalPolicySources;
-use App\Authorization\EntityRoles;
+use App\Authorization\AccountRecoveryAccess;
+use App\Authorization\AuthorizationEvaluator;
+use App\Authorization\EffectiveGrants;
 use App\Authorization\EntityRoleAccess;
+use App\Authorization\EntityRoles;
 use App\Http\Middleware\ValidateOrganizationSession;
 use App\Models\User;
 use Illuminate\Contracts\Validation\UncompromisedVerifier;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Mail\Transport\ArrayTransport;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Tests\TestCase;
@@ -55,16 +62,16 @@ final class OrganizationUserSetupTest extends TestCase
         // Read through a fresh builder each time: a reused where() builder accumulates
         // bindings across value() calls, which returns a stale row on some drivers.
         $setupExpiry = fn (): mixed => DB::table('organization_user_setups')->where('user_id', $userId)->value('otp_expires_at');
-        $this->assertSame($mode === 'temporary_password' ? null : now()->addMinutes(5)->toDateTimeString(), $mode === 'temporary_password' ? null : \Illuminate\Support\Carbon::parse($setupExpiry())->toDateTimeString());
+        $this->assertSame($mode === 'temporary_password' ? null : now()->addMinutes(5)->toDateTimeString(), $mode === 'temporary_password' ? null : Carbon::parse($setupExpiry())->toDateTimeString());
         $this->postJson('/api/v1/credential-settings/setup-otp', ['validity_minutes' => 2])->assertOk();
-        $this->assertSame($mode === 'temporary_password' ? null : now()->addMinutes(5)->toDateTimeString(), $mode === 'temporary_password' ? null : \Illuminate\Support\Carbon::parse($setupExpiry())->toDateTimeString());
+        $this->assertSame($mode === 'temporary_password' ? null : now()->addMinutes(5)->toDateTimeString(), $mode === 'temporary_password' ? null : Carbon::parse($setupExpiry())->toDateTimeString());
         $this->postJson("{$url}/organization-users", $user)->assertUnprocessable();
         $this->postJson("{$url}/organization-users/reissue", ['code' => $code])->assertTooManyRequests();
         $this->travel(1)->minutes();
         $this->postJson("{$url}/credential-policy", ['mode' => 'inherit'])->assertOk();
         $this->assertDatabaseHas('organization_user_setups', ['mode' => $mode]);
         $this->postJson("{$url}/organization-users/reissue", ['code' => $code])->assertOk()->assertJsonPath('delivery', 'sent');
-        $this->assertSame($mode === 'temporary_password' ? null : now()->addMinutes(2)->toDateTimeString(), $mode === 'temporary_password' ? null : \Illuminate\Support\Carbon::parse($setupExpiry())->toDateTimeString());
+        $this->assertSame($mode === 'temporary_password' ? null : now()->addMinutes(2)->toDateTimeString(), $mode === 'temporary_password' ? null : Carbon::parse($setupExpiry())->toDateTimeString());
         $body = $transport->messages()->last()->getOriginalMessage()->getTextBody();
         $this->assertStringNotContainsString('://', $body);
         $this->assertStringContainsString($code, $body);
@@ -724,7 +731,7 @@ final class OrganizationUserSetupTest extends TestCase
         $this->assertDatabaseHas('customer_business_scopes', $binding);
         $this->assertDatabaseHas('customer_permissions', [...$binding, 'action' => 'mapping.initiate']);
         $this->assertDatabaseHas('customer_permissions', [...$binding, 'action' => 'mapping.confirm']);
-        $access = app(\App\Authorization\EntityRoleAccess::class);
+        $access = app(EntityRoleAccess::class);
         $this->assertTrue($access->allows($user, $shop, 'mapping.initiate'));
         $this->assertFalse($access->allows($user, $shop, 'mapping.confirm'));
     }
@@ -939,7 +946,7 @@ final class OrganizationUserSetupTest extends TestCase
         $this->getJson(str_replace($tenant, Str::uuid7()->toString(), $path))->assertNotFound();
         $change = ['state' => 'Suspended', 'expected_state' => 'Active', 'reason' => 'Authorization withdrawn temporarily'];
         try {
-            DB::transaction(fn () => app(\App\Accounts\AccountLifecycle::class)->restrict($administrator->id, $tenant, $code, [...$change, 'reason' => '   ']));
+            DB::transaction(fn () => app(AccountLifecycle::class)->restrict($administrator->id, $tenant, $code, [...$change, 'reason' => '   ']));
             $this->fail('An account restriction requires a reason at the writer boundary.');
         } catch (HttpExceptionInterface $exception) {
             $this->assertSame(422, $exception->getStatusCode());
@@ -1351,7 +1358,7 @@ final class OrganizationUserSetupTest extends TestCase
         ]);
     }
 
-    private function approveAccessChange(string $path, array $input, User $requester): \Illuminate\Testing\TestResponse
+    private function approveAccessChange(string $path, array $input, User $requester): TestResponse
     {
         $reviewer = $this->provisioningReviewer();
         $this->actingAs($requester);
@@ -1362,6 +1369,7 @@ final class OrganizationUserSetupTest extends TestCase
         $response = $this->postJson($inbox.'/'.$id.'/decision', ['decision' => 'approve'])->assertOk()->assertJsonPath('status', 'approved');
         $this->postJson($inbox.'/'.$id.'/decision', ['decision' => 'approve'])->assertConflict();
         $this->actingAs($requester);
+
         return $response;
     }
 
@@ -1462,6 +1470,7 @@ final class OrganizationUserSetupTest extends TestCase
             DB::table('portal_grants')->insert(['user_id' => $id, 'business_id' => $portal, 'permission' => $permission]);
         }
         DB::table('entity_user_scopes')->insert(['user_id' => $id, 'business_id' => $portal]);
+
         return User::findOrFail($id);
     }
 
@@ -1475,6 +1484,7 @@ final class OrganizationUserSetupTest extends TestCase
         $code = $this->postJson($inbox.'/'.$id.'/decision', ['decision' => 'approve'])->assertOk()->assertJsonPath('status', 'approved')->assertJsonPath('delivery', 'sent')->json('user_code');
         $this->postJson($inbox.'/'.$id.'/decision', ['decision' => 'approve'])->assertConflict();
         $this->actingAs($requester);
+
         return $code;
     }
 
@@ -1501,7 +1511,7 @@ final class OrganizationUserSetupTest extends TestCase
         DB::table('customer_permissions')->insert(['user_id' => $reviewer, 'business_id' => $organization, 'action' => 'approval_operations.review_account_recovery']);
         DB::table('ownership_holders')->insert(['id' => $holder, 'name' => 'Legal owner']);
         DB::table('ownership_links')->insert(['id' => $link, 'owner_id' => $holder, 'business_id' => $organization]);
-        app(\App\Accounts\BusinessOwnerAccounts::class)->bind($organization, $link, 'BB1001', null);
+        app(BusinessOwnerAccounts::class)->bind($organization, $link, 'BB1001', null);
         $this->assertDatabaseMissing('customer_permissions', ['user_id' => $owner, 'action' => 'organization_users.recover']);
         $transport = new ArrayTransport;
         Mail::extend('memory-test', static fn () => $transport);
@@ -1550,7 +1560,7 @@ final class OrganizationUserSetupTest extends TestCase
         DB::table('customer_business_associations')->insert([...$binding, 'active' => true]);
         DB::table('customer_business_scopes')->insert($binding);
         DB::table('customer_permissions')->insert([...$binding, 'action' => 'organization_users.recover']);
-        $evaluator = app(\App\Authorization\AuthorizationEvaluator::class);
+        $evaluator = app(AuthorizationEvaluator::class);
         $this->assertSame($state === 'Active', $evaluator->decide($user, $organization)->allows('organization_users.recover'));
         $transport = new ArrayTransport;
         Mail::extend('memory-test', static fn () => $transport);
@@ -1558,7 +1568,7 @@ final class OrganizationUserSetupTest extends TestCase
         $this->actingAs($administrator)->postJson("/api/v1/tenants/{$tenant}/organization-users/recover", ['code' => $code, 'reason' => 'Credential recovery without activation'])->assertOk()->assertJsonPath('delivery', 'sent');
         $this->assertDatabaseHas('customer_accounts', ['user_id' => $user, 'state' => $state, 'session_version' => 1]);
         $this->assertFalse($evaluator->decide($user, $organization)->allows('organization_users.recover'));
-        $this->assertFalse(\App\Authorization\EffectiveGrants::forPrincipals(null, $organization)->where('grant.user_id', $user)->exists());
+        $this->assertFalse(EffectiveGrants::forPrincipals(null, $organization)->where('grant.user_id', $user)->exists());
         preg_match('/Temporary password: (\w+)/', $transport->messages()->last()->getOriginalMessage()->getTextBody(), $secret);
         $this->postJson('/api/v1/logout')->assertNoContent();
         $this->postJson('/api/v1/organization-setup/verify', ['code' => $code, 'temporary_password' => $secret[1]])->assertOk();
@@ -1594,7 +1604,7 @@ final class OrganizationUserSetupTest extends TestCase
         }
         DB::table('ownership_holders')->insert(['id' => $holder, 'name' => 'Legal Owner']);
         DB::table('ownership_links')->insert(['id' => $link, 'owner_id' => $holder, 'business_id' => $organization]);
-        app(\App\Accounts\BusinessOwnerAccounts::class)->bind($organization, $link, 'BC2002', null);
+        app(BusinessOwnerAccounts::class)->bind($organization, $link, 'BC2002', null);
         $transport = new ArrayTransport;
         Mail::extend('memory-test', static fn () => $transport);
         config(['mail.default' => 'memory-test', 'mail.mailers.memory-test.transport' => 'memory-test']);
@@ -1604,7 +1614,7 @@ final class OrganizationUserSetupTest extends TestCase
         // The governed role grant is explicit and separately revocable, not inferred from a title.
         $role = $id();
         DB::table('organization_business_roles')->insert(['id' => $role, 'business_id' => $organization, 'name' => 'Delegated recovery']);
-        $permission = \App\Authorization\AccountRecoveryAccess::PROTECTED_RECOVERY;
+        $permission = AccountRecoveryAccess::PROTECTED_RECOVERY;
         DB::table('organization_role_permissions')->insert(['role_id' => $role, 'action' => $permission]);
         DB::table('organization_role_assignments')->insert(['role_id' => $role, 'user_id' => $delegate]);
         $this->postJson($route, [...$input, 'code' => 'BC2002'])->assertForbidden();

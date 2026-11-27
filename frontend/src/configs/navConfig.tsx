@@ -134,6 +134,7 @@ export const navItems: NavItem[] = [
           { label: 'Role approvals', href: '/apps/role-approvals' },
           { label: 'Scope administration', href: '/apps/scopes' },
           { label: 'Data clearance administration', href: '/apps/clearances' },
+          { label: 'Restriction administration', href: '/apps/restriction-administration' },
           { label: 'Restriction approvals', href: '/apps/restriction-approvals' }
         ]
       },

@@ -8,7 +8,7 @@ namespace App\Authorization;
 final readonly class MappingContextPolicy
 {
     /** @param array<string, array{fields: list<string>}> $transactions
-     * @param list<string> $sharedFields
+     * @param  list<string>  $sharedFields
      */
     private function __construct(private array $transactions, private array $sharedFields) {}
 

@@ -181,6 +181,7 @@ final class ClearanceChanges
             }
             if ($stages === []) {
                 $this->applyGrant($business, $target, $role, $actor, $members, $reason);
+
                 return ['status' => 'executed'];
             }
             $id = (string) Str::uuid7();

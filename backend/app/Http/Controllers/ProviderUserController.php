@@ -38,6 +38,7 @@ final class ProviderUserController
     public function provisioningApprovals(string $provider, ApprovalPolicyChanges $changes): JsonResponse
     {
         abort_unless(Auth::check(), 401);
+
         return response()->json($changes->provisioningInbox((string) Auth::id(), $provider, null))->header('Cache-Control', 'no-store');
     }
 
@@ -45,6 +46,7 @@ final class ProviderUserController
     {
         abort_unless(Auth::check(), 401);
         $decision = $request->validate(['decision' => 'required|in:approve,reject'])['decision'];
+
         return $this->provisioningResponse($provider, $changes->decideProvisioning((string) Auth::id(), $provider, null, $change, $decision), 200);
     }
 
@@ -54,6 +56,7 @@ final class ProviderUserController
             $result['delivery'] = $this->issue($provider, $result['user_code'], $result['_provisioning_actor'] ?? null) ? 'sent' : 'failed';
         }
         unset($result['_provisioning_actor']);
+
         return response()->json($result, ($result['status'] ?? null) === 'pending' ? 202 : $success)->header('Cache-Control', 'no-store');
     }
 

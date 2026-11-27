@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
-use App\Authorization\MainPortalAccess;
 use App\Approval\ApprovalPolicyChanges;
 use App\Approval\ApprovalPolicySources;
 use App\Approval\ApprovalStages;
+use App\Authorization\MainPortalAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -146,6 +146,7 @@ final class PermissionCatalogueController
         $response = $this->businessPolicy($business, $operation);
         $response->setData([...$response->getData(true), 'governing_editable' => $changes->canManageGoverningSources((string) Auth::id(), $business),
             'cancel_pending_editable' => in_array($operation, ApprovalPolicySources::ROLE_OPERATIONS, true)]);
+
         return $response;
     }
 
@@ -245,12 +246,14 @@ final class PermissionCatalogueController
     {
         abort_unless(Auth::check(), 401);
         $input = $request->validate(['search' => 'sometimes|nullable|string|max:100', 'page' => 'sometimes|integer|min:1']);
+
         return response()->json($changes->configurationTargets((string) Auth::id(), $operation, $input['search'] ?? ''))->header('Cache-Control', 'no-store');
     }
 
     public function configurationRequests(string $business, string $operation, ApprovalPolicyChanges $changes): JsonResponse
     {
         abort_unless(Auth::check(), 401);
+
         return response()->json($changes->configurationInbox((string) Auth::id(), $business, $operation))->header('Cache-Control', 'no-store');
     }
 
@@ -259,6 +262,7 @@ final class PermissionCatalogueController
         abort_unless(Auth::check(), 401);
         $decision = $request->validate(['decision' => 'required|in:approve,reject'])['decision'];
         $result = $changes->decideConfiguration((string) Auth::id(), $business, $operation, $change, $decision);
+
         return response()->json($result, $result['status'] === 'pending' ? 202 : 200)->header('Cache-Control', 'no-store');
     }
 

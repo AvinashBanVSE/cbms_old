@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Approval\ApprovalPolicyChanges;
+use App\Approval\BusinessClosureApproval;
 use App\Domain\BusinessLifecycle;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -628,7 +629,7 @@ final class BusinessLifecycleTest extends TestCase
         // A manager cannot bypass the configured approval by calling the policy writer directly.
         try {
             DB::transaction(function () use ($business, $requester, $proposal): void {
-                $writer = app(\App\Approval\BusinessClosureApproval::class);
+                $writer = app(BusinessClosureApproval::class);
                 $writer->executePolicy($requester->id, $writer->policyPlan($business, $requester->id, $proposal), null);
             });
             $this->fail('A direct policy writer bypassed the management approval.');

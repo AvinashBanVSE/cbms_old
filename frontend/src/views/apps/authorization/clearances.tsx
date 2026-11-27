@@ -1,6 +1,7 @@
 'use client'
 
 import { useRef, useState } from 'react'
+
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -18,6 +19,7 @@ export function LiveClearancesApp() {
   const [source, setSource] = useState<ClearanceSource>('user')
   const [entity, setEntity] = useState<Entity | null>(null)
   const [busy, setBusy] = useState(false)
+
   return <Card>
     <CardHeader><CardTitle>Data clearance administration</CardTitle></CardHeader>
     <CardContent className='space-y-4'>
@@ -46,26 +48,37 @@ function ClearancePanel({ entity, source, busy, setBusy }: { entity: Entity; sou
   const candidates = usePage<Page<Candidate>>(manager ? clearanceListPath(entity.id, source, 'candidates', candidatePage, search) : null, revision)
   const grants = usePage<Page<Grant>>(manager ? clearanceListPath(entity.id, source, 'grants', grantPage) : null, revision)
   const queue = usePage<{ data: RequestRow[] }>(`${path}/approvals`, revision)
+
   async function run(action: () => Promise<string>) {
     if (submitting.current) return
     submitting.current = true; setBusy(true); setMessage(''); setFailure('')
+
     try { setMessage(await action()) } catch (e) { setFailure(e instanceof Error ? e.message : String(e)) }
     finally { setRevision(v => v + 1); submitting.current = false; setBusy(false) }
   }
+
   function submit() {
     if (!manager || !target || !reason.trim()) return
     void run(async () => {
       const result = await api<{ status: string }>(`${path}/requests`, 'POST', clearanceProposal(source, target.id, reason))
-      setTarget(null); setReason(''); return accessChangeResult(result.status)
+
+      setTarget(null); setReason('');
+
+ return accessChangeResult(result.status)
     })
   }
+
   function remove() {
     if (!manager || !revoke || !revokeReason.trim()) return
     void run(async () => {
       const result = await api<{ revoked: boolean }>(clearanceRevokePath(entity.id, source, revoke.id), 'DELETE', { reason: revokeReason.trim() })
-      setRevoke(null); setRevokeReason(''); return result.revoked === true ? 'Clearance grant revoked.' : 'Unexpected response. Refresh before retrying.'
+
+      setRevoke(null); setRevokeReason('');
+
+ return result.revoked === true ? 'Clearance grant revoked.' : 'Unexpected response. Refresh before retrying.'
     })
   }
+
   return <div className='space-y-4'>
     <Button variant='outline' disabled={busy} onClick={() => setRevision(v => v + 1)}>Refresh</Button>
     {manager && <>

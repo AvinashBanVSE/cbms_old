@@ -30,6 +30,7 @@ final class PermissionCatalogue
         if ($unknown !== []) {
             throw ValidationException::withMessages(array_fill_keys($unknown, 'This catalogue field is not writable.'));
         }
+
         return validator($input, $rules)->validate();
     }
 

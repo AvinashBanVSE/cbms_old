@@ -15,7 +15,9 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 final class ScopeAdministration
 {
     private const MANAGE = 'authorization_scope.manage';
+
     private const APPROVE = EntityRoleAccess::SCOPE_REVIEW_PERMISSION;
+
     private const FUTURE = 'authorization_scope.future';
 
     public function __construct(private readonly AuthorizationAudit $audit) {}
@@ -133,6 +135,7 @@ final class ScopeAdministration
     public function anchors(string $actor, string $search): mixed
     {
         $global = app(MainPortalAccess::class)->allows($actor, self::MANAGE) || app(MainPortalAccess::class)->allows($actor, self::APPROVE);
+
         return DB::table('business_identities')->whereIn('kind', ['Main Portal', 'Sub-Portal', 'Organization'])
             ->when(! $global, fn (Builder $query) => $query->whereIn('id', EffectiveGrants::for($actor, null)
                 ->whereIn('grant.action', [self::MANAGE, self::APPROVE])->select('grant.business_id')))
@@ -178,7 +181,9 @@ final class ScopeAdministration
             abort_if($kinds !== [], 422);
         }
         abort_if(array_diff($targets, $eligible) !== [], 422, 'Select only currently eligible associated entities.');
-        sort($targets); sort($exclusions); sort($kinds);
+        sort($targets);
+        sort($exclusions);
+        sort($kinds);
 
         return ['selector' => $selector, 'anchor_id' => $anchor, 'targets' => $targets, 'kinds' => $kinds,
             'exclusions' => $exclusions, 'version' => (int) $data['expected_version'], 'reason' => $data['reason']];
@@ -238,6 +243,7 @@ final class ScopeAdministration
             $stages = ApprovalStages::freeze($stages, $actor, [$user], fn (string $reviewer): bool => $this->permitted($reviewer, $user, $anchor, $before, $payload, self::APPROVE));
             if ($stages === []) {
                 $this->apply($actor, $user, $anchor, $before, $payload);
+
                 return ['status' => 'executed'];
             }
             $id = (string) Str::uuid7();
@@ -281,6 +287,7 @@ final class ScopeAdministration
                 && $this->permitted($actor, $row->user_id, $anchor, $this->state($row->user_id), $payload, self::APPROVE)
                 && ($row->expires_at === null || now()->lt($row->expires_at))
                 && ! DB::table('authorization_scope_votes')->where(['change_id' => $row->id, 'stage' => $row->stage, 'user_id' => $actor])->exists();
+
             return ['id' => $row->id, 'user_code' => $row->user_code, 'requester_code' => $row->requester_code,
                 'payload' => $payload, 'stage' => (int) $row->stage, 'stage_count' => count($stages), 'can_decide' => $canDecide, 'expires_at' => $row->expires_at];
         });
@@ -329,10 +336,12 @@ final class ScopeAdministration
             }
             if (isset($stages[$request->stage + 1])) {
                 DB::table('authorization_scope_changes')->where('id', $id)->increment('stage');
+
                 return ['status' => 'pending', 'stage' => $request->stage + 1];
             }
             $this->protectFinalAdministrator($request->user_id, $anchor, $payload);
             $this->apply($request->requester_id, $request->user_id, $anchor, $before, $payload);
+
             return $this->finish($id, $actor, 'approved');
         }, attempts: 3);
     }
@@ -341,6 +350,7 @@ final class ScopeAdministration
     {
         DB::table('authorization_scope_changes')->where('id', $id)->update(['status' => $status]);
         $this->audit->audit('authorization_scope.finished', $id, $actor, ['status' => $status]);
+
         return ['status' => $status];
     }
 
@@ -401,6 +411,7 @@ final class ScopeAdministration
     {
         $this->requireReason($reason);
         $anchor = $this->anchor($user);
+
         return DB::transaction(function () use ($actor, $user, $business, $version, $reason, $anchor): array {
             $this->lock($anchor, $user);
             $before = $this->state($user);
@@ -410,6 +421,7 @@ final class ScopeAdministration
             abort_unless($this->permitted($actor, $user, $anchor, $before, $after, self::MANAGE), 403);
             $this->protectFinalAdministrator($user, $anchor, $after);
             $this->apply($actor, $user, $anchor, $before, $after);
+
             return ['version' => $version + 1, 'excluded' => true];
         }, attempts: 3);
     }

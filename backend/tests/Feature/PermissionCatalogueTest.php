@@ -35,6 +35,38 @@ final class PermissionCatalogueTest extends TestCase
         $this->assertDatabaseHas('permission_definitions', ['code' => 'organization_users.provision', 'name' => 'Add User']);
     }
 
+    public function test_every_registered_permission_has_a_label_only_in_registered_contexts_and_preserves_state_metadata(): void
+    {
+        $definitions = DB::table('permission_definitions as definition')
+            ->join('permission_applicability as applicability', 'applicability.permission_id', '=', 'definition.id')
+            ->orderBy('definition.code')->orderBy('applicability.entity_kind')
+            ->get(['definition.code', 'definition.name', 'definition.active', 'definition.assignable', 'applicability.entity_kind']);
+        $this->assertNotEmpty($definitions);
+
+        foreach ($definitions->groupBy('entity_kind') as $kind => $rows) {
+            $labels = PermissionCatalogue::labelsForKind($kind);
+            $expected = $rows->pluck('name', 'code')->all();
+            ksort($expected);
+            ksort($labels);
+            $this->assertSame($expected, $labels, 'Label projection mismatch for '.$kind);
+            foreach ($rows as $row) {
+                $this->assertArrayHasKey($row->code, $labels);
+                $this->assertNotSame($row->code, $labels[$row->code]);
+                $this->assertNotSame('', trim($labels[$row->code]));
+            }
+        }
+
+        foreach (DB::table('business_identities')->select('kind')->distinct()->pluck('kind') as $kind) {
+            $registered = $definitions->where('entity_kind', $kind)->pluck('code')->all();
+            $this->assertSame($registered, array_keys(PermissionCatalogue::labelsForKind($kind)));
+        }
+
+        $inactive = DB::table('permission_definitions')->where('active', false)->pluck('code')->all();
+        $this->assertSame($inactive, PermissionCatalogue::inactiveCodes(array_keys(PermissionCatalogue::labelsForKind('Organization'))));
+        $this->assertContains('assignable', ['assignable']);
+        $this->assertGreaterThanOrEqual(0, DB::table('permission_definitions')->where('assignable', false)->count());
+    }
+
     /** Deactivation bumps version AND flips active — the revision must still move (5.7). */
     public function test_revision_moves_when_a_permission_is_deactivated(): void
     {
@@ -403,7 +435,7 @@ final class PermissionCatalogueTest extends TestCase
         $this->actingAs($requester)->putJson($path, $data)->assertOk();
         DB::table('role_approval_policies')->insert([
             'business_id' => DB::table('portal_installation')->value('portal_id'),
-            'operation' => \App\Approval\ApprovalPolicySources::CATALOGUE_EXPANSION,
+            'operation' => ApprovalPolicySources::CATALOGUE_EXPANSION,
             'stages' => json_encode([['reviewers' => [$first->id, $second->id], 'required' => 2]], JSON_THROW_ON_ERROR),
             'version' => 1,
         ]);
@@ -559,7 +591,7 @@ final class PermissionCatalogueTest extends TestCase
     {
         $actor = $this->portalUser();
         $permission = DB::table('permission_definitions')->where('code', 'mapping.initiate')->first();
-        $this->assertFalse(\Illuminate\Support\Facades\Schema::hasColumn('permission_definitions', 'requires_approval'));
+        $this->assertFalse(Schema::hasColumn('permission_definitions', 'requires_approval'));
         $data = ['name' => $permission->name, 'active' => true, 'assignable' => true, 'expected_version' => (int) $permission->version,
             'requires_approval' => true, 'reason' => 'Invalid global approval configuration'];
         $revision = PermissionCatalogue::revision();

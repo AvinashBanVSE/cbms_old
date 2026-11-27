@@ -62,6 +62,9 @@ final class EntityRoleController
 
         return response()->json(['data' => array_values(array_filter($actions, fn (string $action): bool => $access->canGrant($actor, $business, [$action]))),
             'removable' => array_values(array_filter(PermissionCatalogue::actions($entity->kind), fn (string $action): bool => $access->canRevokeRole($actor, $business, [$action]))),
+            // Deny governs any kind-applicable permission, not only assignable ones: restrictions
+            // target retained effective grants too, so creation lists every active action.
+            'deniable' => PermissionCatalogue::actions($entity->kind),
             'can_set_grant_limits' => $access->canSetGrantLimits($actor, $business), 'labels' => (object) $labels,
             'inactive' => PermissionCatalogue::inactiveCodes(array_keys($labels))])->header('Cache-Control', 'no-store');
     }
@@ -250,6 +253,13 @@ final class EntityRoleController
         $data = $request->validate(['source' => 'required|in:user,role', 'search' => 'nullable|string|max:100']);
 
         return response()->json(app(ClearanceChanges::class)->businesses($this->actor(), $data['source'] === 'role', $data['search'] ?? ''))->header('Cache-Control', 'no-store');
+    }
+
+    public function denyCandidates(Request $request, string $business): JsonResponse
+    {
+        $data = $request->validate(['search' => 'nullable|string|max:100']);
+
+        return response()->json($this->roles->denyCandidates($this->actor(), $business, $data['search'] ?? ''))->header('Cache-Control', 'no-store');
     }
 
     public function clearanceCandidates(Request $request, string $business): JsonResponse

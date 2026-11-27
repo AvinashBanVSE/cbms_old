@@ -35,6 +35,7 @@ final class SetupDelivery
         if ($otp !== null) {
             $body[] = "One-time code: {$otp}";
         }
+
         return ApprovedEmail::send($account->email, 'CBM account setup', implode("\n", $body));
     }
 

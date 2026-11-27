@@ -106,6 +106,7 @@ final class EntityRoleAccess
             || array_diff($existing, PermissionCatalogue::actions($kind)) !== []) {
             return false;
         }
+
         // A dedicated Main Portal reviewer has governing review jurisdiction, not execution rights.
         return app(MainPortalAccess::class)->allows($user, self::ROLE_REVIEW_PERMISSIONS[$operation])
             || $this->parentReviewAuthority($user, self::ROLE_REVIEW_PERMISSIONS[$operation])->where('entity.id', $business)->exists()
@@ -219,6 +220,7 @@ final class EntityRoleAccess
         if (! $this->eligible($user, $business)) {
             return false;
         }
+
         return $this->withinGrantLimits($user, $business, $actions, assignable: true);
     }
 
@@ -226,6 +228,7 @@ final class EntityRoleAccess
     public function canRevokeRole(string $user, string $business, array $actions): bool
     {
         $kind = DB::table('business_identities')->where('id', $business)->value('kind');
+
         return $this->manages($user, $business) && is_string($kind)
             && array_diff($actions, PermissionCatalogue::actions($kind)) === []
             && ($this->canSetGrantLimits($user, $business) || $this->withinGrantLimits($user, $business, $actions, false));

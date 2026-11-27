@@ -18,6 +18,7 @@ final class AccountLifecycleController
     public function show(string $tenant, string $code, bool $provider = false): JsonResponse
     {
         abort_unless(Auth::check(), 401);
+
         return response()->json($this->lifecycle->show((string) Auth::id(), $tenant, $code, $provider))->header('Cache-Control', 'no-store');
     }
 
@@ -34,14 +35,17 @@ final class AccountLifecycleController
         abort_unless($this->lifecycle->canManage($actor, $provider), 403);
         if ($input['state'] === 'Active') {
             $result = $changes->submitAccountRestoration($actor, $tenant, $code, $input, $provider);
+
             return response()->json($result, ($result['status'] ?? null) === 'pending' ? 202 : 200)->header('Cache-Control', 'no-store');
         }
+
         return response()->json(DB::transaction(fn (): array => $this->lifecycle->restrict($actor, $tenant, $code, $input, $provider), attempts: 3));
     }
 
     public function approvals(string $tenant, string $code, ApprovalPolicyChanges $changes, bool $provider = false): JsonResponse
     {
         abort_unless(Auth::check(), 401);
+
         return response()->json($changes->accountRestorationInbox((string) Auth::id(), $tenant, $code, $provider))->header('Cache-Control', 'no-store');
     }
 
@@ -50,6 +54,7 @@ final class AccountLifecycleController
         abort_unless(Auth::check(), 401);
         $decision = $request->validate(['decision' => 'required|in:approve,reject'])['decision'];
         $result = $changes->decideAccountRestoration((string) Auth::id(), $tenant, $code, $change, $decision, $provider);
+
         return response()->json($result, $result['status'] === 'pending' ? 202 : 200)->header('Cache-Control', 'no-store');
     }
 

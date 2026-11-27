@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState, type FormEvent } from 'react'
+
 import Link from 'next/link'
 import { ChevronLeftIcon, CheckCircle2Icon } from 'lucide-react'
 
@@ -24,19 +25,24 @@ function errorMessage(status: number, detail?: string): string {
   if (status === 409) return 'The setup stage has changed. Refresh to continue from the current stage.'
   if (status === 422) return detail || 'Please check the entered information.'
   if (status === 429) return 'Too many attempts. Please wait before trying again.'
+
   return detail || 'The request could not be completed. Please try again.'
 }
 
 async function apiRequest(path: string, secret?: string, body?: Record<string, string>) {
   const headers: Record<string, string> = { Accept: 'application/json' }
+
   if (body) {
     const csrfResponse = await fetch('/api/v1/csrf', { credentials: 'include', cache: 'no-store' })
+
     if (!csrfResponse.ok) throw new Error('Unable to initialize the secure session.')
     const csrf = (await csrfResponse.json()) as { token: string }
+
     headers['Content-Type'] = 'application/json'
     headers['X-CSRF-TOKEN'] = csrf.token
     if (secret) headers['X-Setup-Code'] = secret
   }
+
   const response = await fetch('/api/v1/' + path, {
     method: body ? 'POST' : 'GET',
     credentials: 'include',
@@ -44,16 +50,20 @@ async function apiRequest(path: string, secret?: string, body?: Record<string, s
     headers,
     ...(body ? { body: JSON.stringify(body) } : {})
   })
+
   const result = (await response.json().catch(() => ({}))) as {
     stage?: Stage
     user_code?: string
     message?: string
     errors?: Record<string, string[]>
   }
+
   if (!response.ok) {
     const firstError = result.errors && Object.values(result.errors).flat()[0]
+
     throw new Error(errorMessage(response.status, firstError || result.message))
   }
+
   return result
 }
 
@@ -72,6 +82,7 @@ export default function PortalSetup() {
 
   useEffect(() => {
     let active = true
+
     apiRequest('installation')
       .then(result => {
         if (!active) return
@@ -81,6 +92,7 @@ export default function PortalSetup() {
       })
       .catch(err => { if (active) setError(err instanceof Error ? err.message : 'Unable to load setup status.') })
       .finally(() => { if (active) setLoading(false) })
+
     return () => { active = false }
   }, [])
 
@@ -92,6 +104,7 @@ export default function PortalSetup() {
     if (submitting) return
     setError('')
     setSubmitting(true)
+
     try {
       if (step === 'portal') {
         await apiRequest('installation/setup', secret, {
@@ -103,6 +116,7 @@ export default function PortalSetup() {
         const result = await apiRequest('installation/owner', secret, {
           name: ownerName.trim(), email: email.trim(), password
         })
+
         if (!result.user_code) throw new Error('Setup succeeded but no user code was returned. Contact the administrator.')
         setUserCode(result.user_code)
         setPassword('')

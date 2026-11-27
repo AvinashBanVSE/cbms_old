@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useRef } from 'react'
+
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { api, EntityPicker, usePage } from './client'
@@ -13,6 +14,7 @@ import { permissionNames } from './access-operation-contract'
 export function RestrictionApprovalsApp() {
   const [entity, setEntity] = useState<Entity | null>(null)
   const [busy, setBusy] = useState(false)
+
   return <Card>
     <CardHeader><CardTitle>Restriction approvals</CardTitle></CardHeader>
     <CardContent className='space-y-4'>
@@ -28,14 +30,17 @@ function Queue({ entity, busy, setBusy }: { entity: Entity; busy: boolean; setBu
   const [failure, setFailure] = useState('')
   const submitting = useRef(false)
   const { data, error, loading } = usePage<{ data: RestrictionRow[] }>(restrictionPath(entity.id), revision)
+
   async function decide(row: RestrictionRow, decision: RestrictionDecision) {
     if (submitting.current || !canDecideRestriction(row, entity.id, busy)) return
     submitting.current = true
     setBusy(true)
     setMessage('')
     setFailure('')
+
     try {
       const result = await api<{ status: string }>(restrictionPath(entity.id, row.id), 'POST', { decision })
+
       setMessage(approvalResult(result.status))
     } catch (e) {
       setFailure(e instanceof Error ? e.message : String(e))
@@ -45,6 +50,7 @@ function Queue({ entity, busy, setBusy }: { entity: Entity; busy: boolean; setBu
       setBusy(false)
     }
   }
+
   return <div className='space-y-3'>
     <Button variant='outline' disabled={busy || loading} onClick={() => setRevision(value => value + 1)}>Refresh</Button>
     {loading && <p>Loading requests…</p>}

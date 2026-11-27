@@ -10,6 +10,7 @@ use App\Authorization\AuthorizationEvaluator;
 use App\Authorization\EffectiveClearance;
 use App\Authorization\PermissionCatalogue;
 use App\Authorization\ProviderAccess;
+use App\Commercial\EffectiveEntitlements;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -54,7 +55,7 @@ final class AuthorizationContextController
             $decisions[] = $projection;
             if (in_array($decision->kind, AuthorizationBoundary::CUSTOMER_KINDS, true)) {
                 $entitlements[] = AuthorizationContextProjection::entitlements(
-                    app(\App\Commercial\EffectiveEntitlements::class)->forBusiness($businessId),
+                    app(EffectiveEntitlements::class)->forBusiness($businessId),
                     $clearance,
                 );
             }

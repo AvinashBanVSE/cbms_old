@@ -132,5 +132,4 @@ final class DelegationDenyTest extends TestCase
         DB::table('organization_role_assignments')->where('role_id', $role)->delete();
         $this->assertFalse($this->recipientSeesDelegation());
     }
-
 }

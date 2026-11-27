@@ -9,12 +9,13 @@ use App\Authorization\AuthorizationEvaluator;
 use App\Authorization\AuthorizationVersion;
 use App\Authorization\DenyExceptions;
 use App\Authorization\EntityRoleAccess;
-use App\Authorization\ShadowComparison;
 use App\Authorization\RestrictionChanges;
+use App\Authorization\ShadowComparison;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Psr\Log\LoggerInterface;
 use Tests\Support\CreatesMappingRecords;
 use Tests\TestCase;
 
@@ -307,7 +308,7 @@ final class ShadowComparisonTest extends TestCase
     public function test_shadow_log_contains_only_aggregate_comparison_counts(): void
     {
         [, $shop, $user] = $this->seedShop();
-        $logger = \Mockery::mock(\Psr\Log\LoggerInterface::class);
+        $logger = \Mockery::mock(LoggerInterface::class);
         Log::shouldReceive('channel')->once()->with('shadow')->andReturn($logger);
         $logger->shouldReceive('info')->once()->with('authorization.shadow_comparison', [
             'comparison' => 'action_vs_effective_query',

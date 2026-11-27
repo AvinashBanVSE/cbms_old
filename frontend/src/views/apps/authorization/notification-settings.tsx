@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+
 import { configurationSubmissionResult } from './catalogue-contract'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -16,6 +17,7 @@ function RecipientSelection({ path, type, selected, setSelected, busy }: { path:
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
   const candidates = usePage<Page<Candidate>>(`${path}/candidates?type=${type}&search=${encodeURIComponent(search)}&page=${page}`)
+
   return <div className='space-y-2 rounded border p-3'>
     <p className='font-medium'>{type === 'user' ? 'Authorized users' : 'Roles'}</p>
     <Input aria-label={`Search ${type === 'user' ? 'users' : 'roles'}`} value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} disabled={busy} />
@@ -35,9 +37,13 @@ function PolicyEditor({ path, policy, refresh }: { path: string; policy: Policy;
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const weakening = policy.enabled && (!enabled || policy.user_ids.some(id => !users.includes(id)) || policy.role_ids.some(id => !roles.includes(id)))
+
   return <form className='space-y-3 rounded border p-3' onSubmit={async e => {
     e.preventDefault(); setBusy(true); setMessage('')
-    try { const result = await api<{ status?: string; version?: number }>(`${path}/${policy.event}`, 'PUT', { enabled, channel: policy.channel, expected_version: policy.version, user_ids: users, role_ids: roles, confirm_risk: confirmed }); setMessage(configurationSubmissionResult(result)); refresh() }
+
+    try { const result = await api<{ status?: string; version?: number }>(`${path}/${policy.event}`, 'PUT', { enabled, channel: policy.channel, expected_version: policy.version, user_ids: users, role_ids: roles, confirm_risk: confirmed });
+
+ setMessage(configurationSubmissionResult(result)); refresh() }
     catch (error) { setMessage(error instanceof Error ? error.message : String(error)) }
     finally { setBusy(false) }
   }}>
@@ -60,6 +66,7 @@ function BusinessSettings({ business }: { business: string }) {
   const settings = usePage<{ events: Policy[]; channels: string[] }>(path, revision)
   const deliveries = usePage<Page<Delivery>>(`${path}/deliveries?page=${page}`, revision)
   const policy = settings.data?.events.find(p => p.event === event)
+
   return <div className='space-y-3'>
     {settings.error && <p role='alert'>{settings.error}</p>}
     <select aria-label='Notification event' className='w-full rounded border bg-background p-2' value={event} onChange={e => setEvent(e.target.value)}><option value=''>Choose event</option>{settings.data?.events.map(p => <option key={p.event} value={p.event}>{p.label}</option>)}</select>
@@ -74,5 +81,6 @@ function BusinessSettings({ business }: { business: string }) {
 
 export function NotificationSettings() {
   const [entity, setEntity] = useState<Entity | null>(null)
+
   return <Card><CardHeader><CardTitle>Notification settings</CardTitle></CardHeader><CardContent className='space-y-3'><EntityPicker value={entity} onChange={setEntity} discoveryPath='authorization/notification-businesses' />{entity && <BusinessSettings key={entity.id} business={entity.id} />}</CardContent></Card>
 }

@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Authorization;
 
 use App\Accounts\AccountProvisioning;
-use App\Approval\ApprovalPolicySources;
 use App\Approval\ApprovalPolicyChanges;
+use App\Approval\ApprovalPolicySources;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -68,6 +68,7 @@ final class MappingAccessChanges
             $binding = $this->binding($tenant, $code, $business);
             $this->requireManagedTarget($actor, $binding);
         }
+
         return $this->snapshot($binding);
     }
 
@@ -82,11 +83,13 @@ final class MappingAccessChanges
         }
         try {
             $this->delegations->requireForActor($actor, $tenant, $business);
+
             return true;
         } catch (HttpExceptionInterface $exception) {
             if ($exception->getStatusCode() !== 403) {
                 throw $exception;
             }
+
             return false;
         }
     }
@@ -132,6 +135,7 @@ final class MappingAccessChanges
             'account.user_id',
         )->value('account.user_id');
         abort_if($user === null, 404);
+
         return ['user_id' => $user, 'business_id' => $business];
     }
 
@@ -243,6 +247,7 @@ final class MappingAccessChanges
             $delegation === null ? null : DB::table('organization_access_delegations')->where('id', $delegation)->first(),
             PermissionCatalogue::revision(), $expansion ? ApprovalPolicySources::fingerprint($business, $actor, $operation) : null,
         ], JSON_THROW_ON_ERROR));
+
         return ['operation' => $operation, 'tenant_id' => $tenant, 'business_id' => $business, 'code' => $code, 'user_id' => $user,
             'before' => $before, 'after' => $after, 'delegation_id' => $delegation, 'management_authority' => $management, 'governed' => $expansion, 'fingerprint' => $fingerprint];
     }
@@ -313,6 +318,7 @@ final class MappingAccessChanges
                 'recipient_id' => $user, 'granted_by' => $actor, 'allowed_actions' => json_encode($after['actions'], JSON_THROW_ON_ERROR), 'starts_at' => $start, 'ends_at' => $end]);
             AuthorizationVersion::bump($business);
             $this->audit($actor, $id, 'organization_access.delegated', ['business_id' => $business, 'approval_id' => $approval, 'reason' => $reason]);
+
             return ['grant_id' => $id, 'ends_at' => $end->toISOString()];
         }
         if ($plan['before'] === $after) {
@@ -353,6 +359,7 @@ final class MappingAccessChanges
         }
         $this->audit($actor, $user, 'organization_user.access_changed', ['tenant_id' => $plan['tenant_id'], 'business_id' => $business,
             'delegation_id' => $plan['delegation_id'], 'management_authority' => $plan['management_authority'], 'before' => $plan['before'], 'after' => $after, 'approval_id' => $approval, 'reason' => $reason]);
+
         return $after;
     }
 

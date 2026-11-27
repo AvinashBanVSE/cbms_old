@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Clients\ClientActivation;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -158,7 +159,7 @@ final class ClientActivationTest extends TestCase
         [$tenant, $admin] = $this->tenantAdmin();
         $this->actingAs(User::findOrFail($admin));
         $first = $this->postJson('/api/v1/clients/mobile/activate')->assertCreated()->json();
-        $service = app(\App\Clients\ClientActivation::class);
+        $service = app(ClientActivation::class);
         $this->assertNotNull($service->resolve($first['activation_token']));
         $second = $this->postJson('/api/v1/clients/mobile/activate')->assertCreated()->json();
         $this->assertDatabaseHas('client_instances', ['id' => $first['instance_id'], 'state' => 'Revoked', 'token_hash' => null]);
@@ -178,9 +179,9 @@ final class ClientActivationTest extends TestCase
         $mobile = $this->postJson('/api/v1/clients/mobile/activate')->assertCreated()->json();
         $code = $this->postJson("/api/v1/tenants/{$tenant}/clients/desktop-codes")->assertCreated()->json('code');
         $desktop = $this->postJson('/api/v1/clients/desktop/activate', ['code' => $code, 'tenant_id' => $tenant])->assertCreated()->json();
-        $service = app(\App\Clients\ClientActivation::class);
+        $service = app(ClientActivation::class);
         $this->assertNotNull($service->resolve($mobile['activation_token']));
-        $this->assertSame(1, DB::transaction(fn () => \App\Clients\ClientActivation::revokeUserInstances($admin)));
+        $this->assertSame(1, DB::transaction(fn () => ClientActivation::revokeUserInstances($admin)));
         $this->assertNull($service->resolve($mobile['activation_token']));
         $this->assertNotNull($service->resolve($desktop['activation_token']));
         $this->assertDatabaseHas('client_instances', ['id' => $mobile['instance_id'], 'state' => 'Revoked', 'token_hash' => null]);

@@ -4,17 +4,22 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
-use App\Approval\ApprovalPolicySources;
 use App\Approval\ApprovalPolicyChanges;
+use App\Approval\ApprovalPolicySources;
 use App\Authorization\CustomerBusinessAccess;
 use App\Authorization\EntityRoleAccess;
 use App\Authorization\EntityRoles;
 use App\Authorization\MainPortalAccess;
 use App\Authorization\OrganizationOnboardingAccess;
 use App\Authorization\ProviderAccess;
+use App\Authorization\RestrictionChanges;
+use App\Authorization\ScopeAdministration;
 use App\Models\User;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -613,7 +618,7 @@ final class EntityRolesTest extends TestCase
         DB::table('portal_grants')->insert(['user_id' => $this->owner->id, 'business_id' => $this->portal, 'permission' => 'authorization_scope.manage']);
         DB::table('portal_grants')->insert(['user_id' => $this->reviewer->id, 'business_id' => $this->portal, 'permission' => 'authorization_scope.approve']);
         $this->configureApproval($business, ApprovalPolicySources::SCOPE);
-        $service = app(\App\Authorization\ScopeAdministration::class);
+        $service = app(ScopeAdministration::class);
         $request = $service->request($this->owner->id, $user->id, [
             'selector' => 'self', 'expected_version' => 0, 'reason' => 'Explicit scope profile',
         ]);
@@ -645,7 +650,7 @@ final class EntityRolesTest extends TestCase
         $path = $this->url($shop);
         $role = $this->postJson($path, ['name' => 'Retained child role', 'actions' => ['mapping.initiate'], 'grant_actions' => []])->assertCreated()->json('id');
         $this->configureApproval($organization, ApprovalPolicySources::SCOPE);
-        $service = app(\App\Authorization\ScopeAdministration::class);
+        $service = app(ScopeAdministration::class);
         $data = ['selector' => 'selected', 'targets' => [$organization, $shop, $extra], 'expected_version' => 0, 'reason' => 'Add child scope'];
         $request = $service->request($this->owner->id, $user->id, $data);
         $this->postJson("{$path}/{$role}/assign", ['code' => $user->code, 'expected_version' => 1])->assertOk();
@@ -772,7 +777,7 @@ final class EntityRolesTest extends TestCase
             'business_id' => $business, 'operation' => ApprovalPolicySources::SCOPE,
             'stages' => json_encode([['reviewers' => [$this->reviewer->id, $second->id], 'required' => 2]], JSON_THROW_ON_ERROR),
         ]);
-        $service = app(\App\Authorization\ScopeAdministration::class);
+        $service = app(ScopeAdministration::class);
         $request = $service->request($this->owner->id, $user->id, [
             'selector' => 'self', 'expected_version' => 0, 'reason' => 'Explicit scope profile',
         ]);
@@ -852,7 +857,7 @@ final class EntityRolesTest extends TestCase
             foreach ($before as $table => $rows) {
                 $this->assertSame($rows, DB::table($table)->get()->toJson());
             }
-            $this->assertFalse(\Illuminate\Support\Facades\Schema::hasColumn('organization_business_roles', 'governed'));
+            $this->assertFalse(Schema::hasColumn('organization_business_roles', 'governed'));
             $this->assertSame(1, (int) DB::table('organization_business_roles')->where('id', $role)->value('version'));
             // Verify the rest of the chronological chain against the populated upgrade.
             foreach ($paths as $path) {
@@ -928,7 +933,7 @@ final class EntityRolesTest extends TestCase
         $manager = $this->user();
         DB::table('entity_user_scopes')->insert(['user_id' => $manager->id, 'business_id' => $this->portal]);
         DB::table('portal_grants')->insert(['user_id' => $manager->id, 'business_id' => $this->portal, 'permission' => 'authorization_scope.manage']);
-        $scope = app(\App\Authorization\ScopeAdministration::class);
+        $scope = app(ScopeAdministration::class);
         $scope->exclude($manager->id, $this->reviewer->id, $this->portal, 0, 'Restrict reviewer');
         $this->assertFalse(app(MainPortalAccess::class)->allows($this->reviewer->id, MainPortalAccess::ADMINISTRATION_PERMISSION));
         $this->actingAs($manager)->postJson('/api/v1/authorization/scopes/users/'.$this->owner->code.'/exclude', [
@@ -944,7 +949,7 @@ final class EntityRolesTest extends TestCase
         $manager = $this->user();
         DB::table('entity_user_scopes')->insert(['user_id' => $manager->id, 'business_id' => $this->portal]);
         DB::table('portal_grants')->insert(['user_id' => $manager->id, 'business_id' => $this->portal, 'permission' => 'authorization_scope.manage']);
-        $scope = app(\App\Authorization\ScopeAdministration::class);
+        $scope = app(ScopeAdministration::class);
         $proposal = ['selector' => 'selected', 'targets' => [$this->portal], 'expected_version' => 0];
         foreach ([
             fn () => $scope->request($manager->id, $this->owner->id, $proposal),
@@ -1063,11 +1068,11 @@ final class EntityRolesTest extends TestCase
         $labels = $this->actingAs($this->reviewer)->getJson($this->url($business).'/restrictions/approvals')->assertOk()->json('data.0.permission_labels');
         $this->assertSame(['mapping.initiate' => 'Start Business Mapping'], $labels);
         $this->actingAs($this->reviewer)->postJson($this->url($business).'/restrictions/approvals/'.$change.'/decision', ['decision' => 'approve'])->assertOk()->assertJsonPath('status', 'approved');
-        $this->assertSame(\Illuminate\Support\Carbon::parse($expires)->utc()->toDateTimeString(), \Illuminate\Support\Carbon::parse(DB::table('entity_permission_denies')->where('id', $deny)->value('expires_at'))->toDateTimeString());
+        $this->assertSame(Carbon::parse($expires)->utc()->toDateTimeString(), Carbon::parse(DB::table('entity_permission_denies')->where('id', $deny)->value('expires_at'))->toDateTimeString());
         $this->assertFalse(app(EntityRoleAccess::class)->allows($user->id, $business, 'mapping.initiate'));
         $this->travel(6)->minutes();
         $this->assertTrue(app(EntityRoleAccess::class)->allows($user->id, $business, 'mapping.initiate'));
-        $service = app(\App\Authorization\RestrictionChanges::class);
+        $service = app(RestrictionChanges::class);
         $service->auditExpired();
         $service->auditExpired();
         $this->assertNotNull(DB::table('entity_permission_denies')->where('id', $deny)->value('expiry_audited_at'));
@@ -1285,7 +1290,7 @@ final class EntityRolesTest extends TestCase
     public function test_compulsory_source_cannot_be_persisted(): void
     {
         [$business] = $this->context('Shop');
-        $this->expectException(\Illuminate\Database\QueryException::class);
+        $this->expectException(QueryException::class);
         $this->source($business, $this->portal, 'mandatory', $this->reviewer->id);
     }
 
@@ -2476,6 +2481,32 @@ final class EntityRolesTest extends TestCase
         DB::table('customer_accounts')->where('user_id', $beneficiary->id)->update(['state' => 'Suspended']);
         $this->postJson($path, [...$body, 'user_id' => $beneficiary->id])->assertCreated();
         $this->assertDatabaseHas('entity_permission_denies', ['business_id' => $business, 'user_id' => $beneficiary->id]);
+    }
+
+    public function test_deny_candidate_discovery_requires_restriction_authority_not_clearance_authority(): void
+    {
+        [$business, $beneficiary, $tenant] = $this->context('Shop');
+        $manager = $this->user();
+        DB::table('customer_accounts')->insert(['user_id' => $manager->id, 'tenant_id' => $tenant, 'state' => 'Active']);
+        foreach ([$business] as $entity) {
+            DB::table('customer_business_associations')->insert(['user_id' => $manager->id, 'business_id' => $entity, 'active' => true]);
+        }
+        DB::table('customer_business_scopes')->insert(['user_id' => $manager->id, 'business_id' => $business]);
+        $managerRole = $this->createRole($business, ['entity_roles.manage'], ['mapping.initiate']);
+        $this->assign($business, $managerRole, $manager)->assertOk();
+        $path = $this->url($business).'/denies/candidates?search=ER';
+        $this->actingAs($manager)->getJson($path)->assertOk();
+        $labels = collect($this->actingAs($manager)->getJson($path)->json('data'))->pluck('id');
+        $this->assertContains($beneficiary->id, $labels);
+        $this->assertNotContains($manager->id, $labels);
+        [, $foreign] = $this->context('Shop');
+        $allIds = collect($this->actingAs($manager)->getJson($this->url($business).'/denies/candidates')->json('data'))->pluck('id');
+        $this->assertNotContains($foreign->id, $allIds);
+        // Restriction authority alone must not reach the clearance-management candidate source:
+        // the endpoint is not usable by this manager (forbidden or not enumerable).
+        $clearance = $this->getJson($this->url($business).'/clearances/candidates?source=user');
+        $this->assertContains($clearance->status(), [403, 404]);
+        $this->actingAs($manager);
     }
 
     public function test_existing_nonassignable_permission_can_be_restored_by_configured_restriction_review(): void

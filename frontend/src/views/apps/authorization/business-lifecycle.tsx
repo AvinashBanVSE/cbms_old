@@ -1,6 +1,7 @@
 'use client'
 
 import { useRef, useState } from 'react'
+
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api, EntityPicker, Pager, ReviewerCandidatePicker, splitCodes, usePage } from './client'
@@ -11,9 +12,28 @@ type Stage = { reviewers: string[]; reviewer_roles: string[]; required: number }
 type Policy = { target_state: string; version: number; stages: Stage[]; expiry_minutes: number | null }
 type LifecycleRequest = { id: string; request_kind: 'transition' | 'policy_change'; reason: string; target_state: string; can_decide: boolean; expires_at: string | null; proposed_policy?: { expiry: number | null }; proposed_stages?: Stage[]; cancel_pending?: boolean; stage?: number; policy_version?: number; risk_confirmed?: boolean; can_withdraw: boolean }
 
+type SubmitRequest = (path: string, body: unknown, messageFor: (result: { status?: string }) => string) => Promise<boolean>
+
+function LifecycleRequestRow({ row, busy, base, submitRequest }: { row: LifecycleRequest; busy: boolean; base: string; submitRequest: SubmitRequest }) {
+  return <div className='space-y-2 rounded border p-3 text-sm'>
+    <p className='font-medium'>{row.request_kind === 'policy_change' ? 'Approval policy change' : 'Business status change'} · {row.target_state}</p>
+    <p>{row.reason}</p>{row.expires_at && <p>Expires: {row.expires_at}</p>}
+    <p>Review stage: {(row.stage ?? 0) + 1}</p>
+    {row.proposed_policy && <div><p>Policy version: {row.policy_version}; expiry: {row.proposed_policy.expiry ?? 'None'} minutes. {row.cancel_pending ? 'Cancel pending transitions.' : ''} {row.risk_confirmed ? 'Security impact confirmed.' : ''}</p>
+      {row.proposed_stages?.length === 0 && <p>No transition approval required.</p>}
+      {row.proposed_stages?.map((stage, index) => <p key={index}>Stage {index + 1}: {stage.required} required; users: {stage.reviewers.join(', ') || 'None'}; roles: {stage.reviewer_roles.join(', ') || 'None'}</p>)}
+    </div>}
+    <div className='flex flex-wrap gap-2'>
+      {row.can_decide && (['approve', 'reject'] as const).map(decision => <Button key={decision} type='button' variant={decision === 'approve' ? 'default' : 'outline'} disabled={busy} onClick={() => void submitRequest(`${base}/closure-approvals/${encodeURIComponent(row.id)}`, { decision }, result => result.status === 'pending' ? 'Vote recorded; further approval required.' : `Request ${result.status}.`)}>{decision === 'approve' ? 'Approve' : 'Reject'}</Button>)}
+      {row.can_withdraw && <Button type='button' variant='outline' disabled={busy} onClick={() => void submitRequest(`${base}/closure-approvals/${encodeURIComponent(row.id)}`, { decision: 'withdraw' }, () => 'Request withdrawn.')}>Withdraw</Button>}
+    </div>
+  </div>
+}
+
 export function BusinessLifecycleSettings() {
   const [entity, setEntity] = useState<Entity | null>(null)
   const [busy, setBusy] = useState(false)
+
   return <section className='space-y-3 border-t pt-4'>
     <h2 className='font-medium'>Business lifecycle and approval configuration</h2>
     <EntityPicker value={entity} onChange={setEntity} disabled={busy} discoveryPath='authorization/lifecycle-targets' />
@@ -32,13 +52,20 @@ function LifecycleDetails({ entity, busy, setBusy }: { entity: Entity; busy: boo
   const inbox = usePage<Page<LifecycleRequest>>(`${base}/closure-approvals?page=${page}`, revision)
   const [policyState, setPolicyState] = useState(entity.policy_states?.[0] ?? '')
   const policy = usePage<Policy>(entity.can_configure_closure && policyState ? `${base}/closure-policy?target_state=${encodeURIComponent(policyState)}` : null, revision)
+
   async function run(path: string, body: unknown, messageFor: (result: { status?: string }) => string) {
     if (submitting.current) return false
     submitting.current = true; setBusy(true); setMessage(''); setError('')
-    try { setMessage(messageFor(await api<{ status?: string }>(path, 'POST', body))); setRevision(old => old + 1); return true }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); return false }
+
+    try { setMessage(messageFor(await api<{ status?: string }>(path, 'POST', body))); setRevision(old => old + 1);
+
+ return true }
+    catch (e) { setError(e instanceof Error ? e.message : String(e));
+
+ return false }
     finally { submitting.current = false; setBusy(false) }
   }
+
   return <div className='space-y-4 rounded border p-3'>
     {lifecycle.loading && <p>Loading business status…</p>}{lifecycle.error && <p role='alert'>{lifecycle.error}</p>}
     {lifecycle.data && <TransitionForm key={lifecycle.data.version} current={lifecycle.data} busy={busy} submit={body => run(base, body, result => result.status === 'pending' ? 'Transition submitted for approval.' : 'Business status updated.')} />}
@@ -53,19 +80,7 @@ function LifecycleDetails({ entity, busy, setBusy }: { entity: Entity; busy: boo
       <h3 className='font-medium'>Pending lifecycle requests</h3>
       {inbox.loading && <p>Loading requests…</p>}{inbox.error && <p role='alert'>{inbox.error}</p>}
       {inbox.data?.data.length === 0 && <p>No visible pending requests.</p>}
-      {inbox.data?.data.map(row => <div key={row.id} className='space-y-2 rounded border p-3 text-sm'>
-        <p className='font-medium'>{row.request_kind === 'policy_change' ? 'Approval policy change' : 'Business status change'} · {row.target_state}</p>
-        <p>{row.reason}</p>{row.expires_at && <p>Expires: {row.expires_at}</p>}
-        <p>Review stage: {(row.stage ?? 0) + 1}</p>
-        {row.proposed_policy && <div><p>Policy version: {row.policy_version}; expiry: {row.proposed_policy.expiry ?? 'None'} minutes. {row.cancel_pending ? 'Cancel pending transitions.' : ''} {row.risk_confirmed ? 'Security impact confirmed.' : ''}</p>
-          {row.proposed_stages?.length === 0 && <p>No transition approval required.</p>}
-          {row.proposed_stages?.map((stage, index) => <p key={index}>Stage {index + 1}: {stage.required} required; users: {stage.reviewers.join(', ') || 'None'}; roles: {stage.reviewer_roles.join(', ') || 'None'}</p>)}
-        </div>}
-        <div className='flex flex-wrap gap-2'>
-          {row.can_decide && (['approve', 'reject'] as const).map(decision => <Button key={decision} type='button' variant={decision === 'approve' ? 'default' : 'outline'} disabled={busy} onClick={() => void run(`${base}/closure-approvals/${encodeURIComponent(row.id)}`, { decision }, result => result.status === 'pending' ? 'Vote recorded; further approval required.' : `Request ${result.status}.`)}>{decision === 'approve' ? 'Approve' : 'Reject'}</Button>)}
-          {row.can_withdraw && <Button type='button' variant='outline' disabled={busy} onClick={() => void run(`${base}/closure-approvals/${encodeURIComponent(row.id)}`, { decision: 'withdraw' }, () => 'Request withdrawn.')}>Withdraw</Button>}
-        </div>
-      </div>)}
+      {inbox.data?.data.map(row => <LifecycleRequestRow key={row.id} row={row} busy={busy} base={base} submitRequest={run} />)}
       <Pager page={page} setPage={setPage} data={inbox.data} />
     </div>
     <Button type='button' variant='outline' disabled={busy} onClick={() => setRevision(old => old + 1)}>Refresh lifecycle</Button>
@@ -78,12 +93,14 @@ function TransitionForm({ current, busy, submit }: { current: Lifecycle; busy: b
   const [reason, setReason] = useState('')
   const [confirmed, setConfirmed] = useState(false)
   const retry = useRef<{ payload: string; operation: string } | null>(null)
+
   return <form className='space-y-2' onSubmit={async event => {
     event.preventDefault()
     if (!state || !reason.trim() || busy) return
     const data = { state, expected_version: current.version, reason: reason.trim(), verification_confirmed: confirmed }
     const payload = JSON.stringify(data)
     const operation = retry.current?.payload === payload ? retry.current.operation : crypto.randomUUID()
+
     retry.current = { payload, operation }
     if (await submit({ ...data, operation_id: operation })) { retry.current = null; setState(''); setReason(''); setConfirmed(false) }
   }}>
@@ -99,13 +116,16 @@ function TransitionForm({ current, busy, submit }: { current: Lifecycle; busy: b
 
 function PolicyForm({ policy, base, busy, submit }: { policy: Policy; base: string; busy: boolean; submit: (body: unknown) => Promise<boolean> }) {
   const [stages, setStages] = useState(() => policy.stages.map(stage => ({ reviewers: stage.reviewers.join(', '), reviewer_roles: stage.reviewer_roles.join(', '), required: stage.required })))
+
   function updateStage(index: number, patch: Partial<(typeof stages)[number]>) {
     setRisk(false); setStages(old => old.map((stage, i) => i === index ? { ...stage, ...patch } : stage))
   }
+
   const [expiry, setExpiry] = useState(policy.expiry_minutes?.toString() ?? '')
   const [reason, setReason] = useState('')
   const [cancel, setCancel] = useState(false)
   const [risk, setRisk] = useState(false)
+
   return <form className='space-y-2' onSubmit={async event => {
     event.preventDefault()
     if (busy || !risk || !reason.trim()) return

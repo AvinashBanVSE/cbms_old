@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+
 import { clearanceBusinessesPath, clearancePath, clearanceListPath, clearanceProposal, clearanceRevokePath, scopeProposal, accessChangeResult } from '../src/views/apps/authorization/scope-clearance-contract.ts'
 
 test('clearance routes bind the exact source and entity', () => {
@@ -17,6 +18,7 @@ test('clearance request payload never nominates reviewers or mixes target types'
 })
 test('scope payload binds current version and only applicable selectors', () => {
   const profile = { selector: 'selected', version: 3, anchor_id: 'a', targets: ['b'], exclusions: ['c'], kinds: ['Shop'] }
+
   assert.deepEqual(scopeProposal(profile, ' Why '), { selector: 'selected', targets: ['b'], exclusions: ['c'], kinds: [], expected_version: 3, reason: 'Why' })
   assert.deepEqual(scopeProposal({...profile, selector: 'future'}, ' Why '), { selector: 'future', targets: [], exclusions: ['c'], kinds: ['Shop'], expected_version: 3, reason: 'Why' })
   for (const selector of ['self', 'snapshot']) assert.deepEqual(scopeProposal({...profile, selector}, 'Why'), { selector, targets: [], exclusions: ['c'], kinds: [], expected_version: 3, reason: 'Why' })

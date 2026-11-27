@@ -49,6 +49,7 @@ final class EffectiveGrants
             // The same predicate determines whether each candidate survives enforcement.
             $restriction = DB::query();
             $denyPredicate($restriction);
+
             return $query->selectSub($restriction->limit(1), 'blocked');
         }
 

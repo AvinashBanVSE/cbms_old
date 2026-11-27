@@ -92,7 +92,7 @@ final class AuthorizationBoundary
                                         ->whereColumn('boundary_installation.portal_id', $entity.'.id'));
                             })->orWhere(function (Builder $provider) use ($entity, $principal): void {
                                 $provider->where($entity.'.kind', 'Sub-Portal')->where($entity.'.operational_state', 'Active')
-                                        ->whereNotExists(AccountRecovery::pendingProofs(true)->selectRaw('1')->whereColumn('user_id', $principal))
+                                    ->whereNotExists(AccountRecovery::pendingProofs(true)->selectRaw('1')->whereColumn('user_id', $principal))
                                     ->whereExists(fn (Builder $account) => $account->selectRaw('1')->from('provider_accounts as boundary_provider_account')
                                         ->whereColumn('boundary_provider_account.user_id', $principal)
                                         ->whereColumn('boundary_provider_account.provider_id', $entity.'.id')

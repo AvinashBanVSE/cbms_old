@@ -20,6 +20,7 @@ use Throwable;
 final class BusinessNotifications
 {
     public const MANAGE = 'notifications.manage';
+
     public const RECEIVE = 'notifications.receive';
 
     // Only events with an implemented producer and a fixed, non-sensitive message are selectable.
@@ -215,10 +216,12 @@ final class BusinessNotifications
                     ? self::selected($row->business_id, $policy)->where('id', $row->recipient_id)->value('email') : null;
                 if ($email === null) {
                     DB::table('business_notification_deliveries')->where('id', $id)->update(['status' => 'cancelled', 'completed_at' => now()]);
+
                     return null;
                 }
                 DB::table('business_notification_deliveries')->where('id', $id)->update(['status' => 'sending']);
                 $row->email = $email;
+
                 return $row;
             });
             if ($item === null) {

@@ -10,16 +10,48 @@ function json(value: unknown, ok = true, status = 200) {
 
 const deny = { id: 'deny-1', user_id: 'u-1', user_code: 'AA0001', action: 'mapping.history.view', reason: 'Security review', expires_at: null }
 const exception = { id: 'exc-1', user_id: 'u-1', action: 'mapping.history.view', scope: 'record', selector: null, target_id: 'm-1', active: true, expires_at: null, version: 1 }
+const catalogue = { data: [], labels: { 'mapping.history.view': 'View mapping history' }, deniable: ['mapping.history.view'], inactive: [] }
 
 function jsonWithPaging(value: unknown) {
   return { data: value, next_page_url: null, prev_page_url: null }
 }
 
+function renderAdmin(labels: Record<string, string> = catalogue.labels) {
+  return render(<RestrictionAdministration entity={{ id: 'biz-1', professional_name: 'Shop', kind: 'business' }} catalogue={{ ...catalogue, labels }} busy={false} setBusy={() => {}} />)
+}
+
 describe('RestrictionAdministration', () => {
-  it('submits a reasoned removal request for independent review', async () => {
+  it('creates an initial Direct Deny for an eligible user without an existing row', async () => {
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (init?.method === 'POST' && url.includes('/csrf')) return Promise.resolve(json({ token: 'csrf' }))
-      if (init?.method === 'DELETE') return Promise.resolve(json({ status: 'pending' }))
+      if (init?.method === 'POST' && url.includes('/denies')) return Promise.resolve(json({ id: 'new-deny', denied: true }, true, 201))
+      if (url.includes('/denies/candidates')) return Promise.resolve(json(jsonWithPaging([{ id: 'u-9', label: 'ZZ9001' }])))
+      if (url.includes('/exceptions')) return Promise.resolve(json(jsonWithPaging([])))
+      if (url.includes('/denies')) return Promise.resolve(json(jsonWithPaging([])))
+
+      return Promise.resolve(json({}))
+    })
+
+    vi.stubGlobal('fetch', fetchMock)
+    renderAdmin()
+
+    await userEvent.type(await screen.findByLabelText('Find user code'), 'ZZ')
+    await userEvent.selectOptions(await screen.findByLabelText('Eligible user'), 'u-9')
+    await userEvent.selectOptions(screen.getByLabelText('Permission'), 'mapping.history.view')
+    await userEvent.type(screen.getByLabelText('Restriction reason'), 'Security restriction')
+    await userEvent.click(screen.getByRole('button', { name: 'Create restriction' }))
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Applied.'))
+    const [url, request] = fetchMock.mock.calls.find(call => (call[1] as RequestInit | undefined)?.method === 'POST' && String(call[0]).endsWith('/roles/denies')) as [string, RequestInit]
+
+    expect(url).toContain('/roles/denies')
+    expect(JSON.parse(String(request.body))).toEqual({ user_id: 'u-9', action: 'mapping.history.view', reason: 'Security restriction' })
+  })
+
+  it('blocks creation when the eligible user already holds that restriction', async () => {
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && url.includes('/csrf')) return Promise.resolve(json({ token: 'csrf' }))
+      if (url.includes('/denies/candidates')) return Promise.resolve(json(jsonWithPaging([{ id: 'u-1', label: 'AA0001' }])))
       if (url.includes('/exceptions')) return Promise.resolve(json(jsonWithPaging([])))
       if (url.includes('/denies')) return Promise.resolve(json(jsonWithPaging([deny])))
 
@@ -27,7 +59,31 @@ describe('RestrictionAdministration', () => {
     })
 
     vi.stubGlobal('fetch', fetchMock)
-    render(<RestrictionAdministration business='biz-1' labels={{ 'mapping.history.view': 'View mapping history' }} busy={false} setBusy={() => {}} />)
+    renderAdmin()
+
+    await userEvent.type(await screen.findByLabelText('Find user code'), 'AA')
+    await userEvent.selectOptions(await screen.findByLabelText('Eligible user'), 'u-1')
+    await userEvent.selectOptions(screen.getByLabelText('Permission'), 'mapping.history.view')
+    await userEvent.type(screen.getByLabelText('Restriction reason'), 'Duplicate')
+    await userEvent.click(screen.getByRole('button', { name: 'Create restriction' }))
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/already has this restriction/i))
+    expect(fetchMock.mock.calls.some(call => (call[1] as RequestInit | undefined)?.method === 'POST' && !(String(call[0]).includes('/csrf')))).toBe(false)
+  })
+
+  it('submits a reasoned removal request for independent review', async () => {
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && url.includes('/csrf')) return Promise.resolve(json({ token: 'csrf' }))
+      if (init?.method === 'DELETE') return Promise.resolve(json({ status: 'pending' }))
+      if (url.includes('/denies/candidates')) return Promise.resolve(json(jsonWithPaging([])))
+      if (url.includes('/exceptions')) return Promise.resolve(json(jsonWithPaging([])))
+      if (url.includes('/denies')) return Promise.resolve(json(jsonWithPaging([deny])))
+
+      return Promise.resolve(json({}))
+    })
+
+    vi.stubGlobal('fetch', fetchMock)
+    renderAdmin()
 
     await userEvent.click(await screen.findByRole('button', { name: 'Manage' }))
     await userEvent.type(screen.getByLabelText('Reason'), 'No longer required')
@@ -43,7 +99,9 @@ describe('RestrictionAdministration', () => {
   it('gates exception requests behind a waiver target and reason', async () => {
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (init?.method === 'POST' && url.includes('/csrf')) return Promise.resolve(json({ token: 'csrf' }))
-      if (init?.method === 'POST') return Promise.resolve(json({ status: 'executed' }))
+      if (init?.method === 'POST' && url.includes('/exceptions')) return Promise.resolve(json({ status: 'executed' }))
+      if (init?.method === 'POST') return Promise.resolve(json({ id: 'new-deny', denied: true }, true, 201))
+      if (url.includes('/denies/candidates')) return Promise.resolve(json(jsonWithPaging([])))
       if (url.includes('/exceptions')) return Promise.resolve(json(jsonWithPaging([])))
       if (url.includes('/denies')) return Promise.resolve(json(jsonWithPaging([deny])))
 
@@ -51,7 +109,7 @@ describe('RestrictionAdministration', () => {
     })
 
     vi.stubGlobal('fetch', fetchMock)
-    render(<RestrictionAdministration business='biz-1' labels={{}} busy={false} setBusy={() => {}} />)
+    renderAdmin({})
 
     await userEvent.click(await screen.findByRole('button', { name: 'Manage' }))
     const requestException = screen.getByRole('button', { name: 'Request exception' })
@@ -76,6 +134,7 @@ describe('RestrictionAdministration', () => {
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (init?.method === 'POST' && url.includes('/csrf')) return Promise.resolve(json({ token: 'csrf' }))
       if (init?.method === 'DELETE') return Promise.resolve(json({ active: false }))
+      if (url.includes('/denies/candidates')) return Promise.resolve(json(jsonWithPaging([])))
       if (url.includes('/exceptions')) return Promise.resolve(json(jsonWithPaging([exception])))
       if (url.includes('/denies')) return Promise.resolve(json(jsonWithPaging([deny])))
 
@@ -83,7 +142,7 @@ describe('RestrictionAdministration', () => {
     })
 
     vi.stubGlobal('fetch', fetchMock)
-    render(<RestrictionAdministration business='biz-1' labels={{ 'mapping.history.view': 'View mapping history' }} busy={false} setBusy={() => {}} />)
+    renderAdmin()
 
     const revoke = await screen.findByRole('button', { name: 'Revoke exception' })
 
@@ -100,6 +159,7 @@ describe('RestrictionAdministration', () => {
 
   it('requires a future timestamp before scheduling an expiry', async () => {
     const fetchMock = vi.fn((url: string) => {
+      if (url.includes('/denies/candidates')) return Promise.resolve(json(jsonWithPaging([])))
       if (url.includes('/exceptions')) return Promise.resolve(json(jsonWithPaging([])))
       if (url.includes('/denies')) return Promise.resolve(json(jsonWithPaging([deny])))
 
@@ -107,7 +167,7 @@ describe('RestrictionAdministration', () => {
     })
 
     vi.stubGlobal('fetch', fetchMock)
-    render(<RestrictionAdministration business='biz-1' labels={{}} busy={false} setBusy={() => {}} />)
+    renderAdmin({})
 
     await userEvent.click(await screen.findByRole('button', { name: 'Manage' }))
     await userEvent.type(screen.getByLabelText('Reason'), 'Temporary restriction')

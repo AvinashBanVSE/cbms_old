@@ -39,6 +39,7 @@ final class AccountRecoveryController
             abort_unless(is_string($business), 404);
             $input = $request->validate(['code' => 'required|regex:/^[A-Z]{2}[0-9]{4}$/D', 'reason' => 'required|string|max:500', 'replace_authenticator' => 'sometimes|boolean', 'reviewers' => 'missing', 'independent_reviewers' => 'missing']);
             $result = $changes->submitConfiguration($actor, $business, ApprovalPolicySources::RECOVER_ACCOUNT, $input);
+
             return response()->json($result, ($result['status'] ?? null) === 'pending' ? 202 : 200)->header('Cache-Control', 'no-store');
         } catch (Throwable $exception) {
             DB::table('portal_events')->insert([

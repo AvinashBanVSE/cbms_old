@@ -29,5 +29,6 @@ export function scopeProposal(profile: ScopeProfile, reason: string) {
 export function accessChangeResult(status: string): string {
   if (status === 'pending') return 'Request submitted for configured approval. No change applied yet.'
   if (status === 'executed') return 'Change applied.'
+
   return `Unexpected status: ${status}. Refresh before retrying.`
 }

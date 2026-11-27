@@ -118,6 +118,7 @@ final class OrganizationAccessDelegation
     {
         $user = Auth::id();
         abort_if($user === null, 401);
+
         return $this->requireForActor((string) $user, $tenant, $business, $needed, $lock);
     }
 

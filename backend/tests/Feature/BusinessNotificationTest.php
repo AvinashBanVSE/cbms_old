@@ -10,9 +10,9 @@ use App\Authorization\AuthorizationAudit;
 use App\Communication\BusinessNotifications;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
-use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -99,6 +99,49 @@ final class BusinessNotificationTest extends TestCase
         $body = $transport->messages()->last()->getOriginalMessage()->getTextBody();
         $this->assertStringNotContainsString('://', $body);
         $this->assertStringNotContainsString($recipient->code, $body);
+    }
+
+    public function test_every_registered_event_has_contextual_applicability_and_safe_email_delivery(): void
+    {
+        $businesses = [];
+        foreach (['Main Portal', 'Sub-Portal', 'Organization', 'Distributor', 'Shop'] as $kind) {
+            $businesses[$kind] = $this->business($kind);
+        }
+        $portal = $businesses['Main Portal'];
+        DB::table('portal_installation')->where('id', 1)->update(['portal_id' => $portal, 'stage' => 'ready']);
+        $recipient = $this->customer($businesses['Organization'], $businesses['Sub-Portal'], 'AA9061', [BusinessNotifications::RECEIVE]);
+        $manager = $this->customer($businesses['Organization'], $businesses['Sub-Portal'], 'AA9062', [BusinessNotifications::MANAGE]);
+        $events = BusinessNotifications::EVENTS;
+        $this->assertCount(21, $events);
+        foreach ($events as $event => $label) {
+            $available = [];
+            foreach ($businesses as $kind => $business) {
+                if (array_key_exists($event, BusinessNotifications::eventsFor($business))) {
+                    $available[] = $kind;
+                }
+            }
+            $this->assertNotSame([], $available, 'No applicable entity for '.$event);
+            $this->assertNotSame($event, $label);
+        }
+
+        $path = '/api/v1/entities/'.$businesses['Organization'].'/notifications/account.recovery_started';
+        $this->actingAs($manager)->putJson($path, ['enabled' => true, 'channel' => 'email', 'expected_version' => 0,
+            'user_ids' => [$recipient->id], 'role_ids' => []])->assertOk();
+        $eventId = (string) Str::uuid7();
+        DB::transaction(fn () => BusinessNotifications::record($businesses['Organization'], 'account.recovery_started', $eventId));
+        $this->assertDatabaseHas('business_notification_deliveries', ['business_id' => $businesses['Organization'], 'event' => 'account.recovery_started', 'recipient_id' => $recipient->id, 'status' => 'pending']);
+        $transport = new ArrayTransport;
+        Mail::extend('memory-test', static fn () => $transport);
+        config(['mail.default' => 'memory-test', 'mail.mailers.memory-test.transport' => 'memory-test']);
+        BusinessNotifications::deliverPending();
+        $this->assertDatabaseHas('business_notification_deliveries', ['event_id' => $eventId, 'status' => 'sent']);
+        $message = $transport->messages()->last()->getOriginalMessage();
+        $this->assertSame($recipient->email, $message->getTo()[0]->getAddress());
+        $this->assertStringNotContainsString('://', $message->getTextBody());
+        $this->assertStringNotContainsString($recipient->id, $message->getTextBody());
+        $this->assertStringNotContainsString($businesses['Organization'], $message->getTextBody());
+        BusinessNotifications::deliverPending();
+        $this->assertCount(1, $transport->messages());
     }
 
     public function test_configured_notification_changes_require_the_exact_independent_reviewer_and_current_version(): void
@@ -255,6 +298,7 @@ final class BusinessNotificationTest extends TestCase
     {
         $id = (string) Str::uuid7();
         DB::table('business_identities')->insert(['id' => $id, 'kind' => $kind, 'professional_name' => $kind]);
+
         return $id;
     }
 
@@ -274,6 +318,7 @@ final class BusinessNotificationTest extends TestCase
         foreach ($actions as $action) {
             DB::table('customer_permissions')->insert([...$binding, 'action' => $action]);
         }
+
         return User::findOrFail($user);
     }
 }

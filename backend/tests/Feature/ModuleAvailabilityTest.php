@@ -117,6 +117,7 @@ final class ModuleAvailabilityTest extends TestCase
         foreach ($permissions as $permission) {
             DB::table('portal_grants')->insert(['business_id' => $portal, 'user_id' => $user, 'permission' => $permission]);
         }
+
         return User::findOrFail($user);
     }
 
@@ -124,6 +125,7 @@ final class ModuleAvailabilityTest extends TestCase
     {
         $id = (string) Str::uuid7();
         DB::table('business_identities')->insert(['id' => $id, 'kind' => $kind, 'professional_name' => $kind, 'parent_id' => $parent]);
+
         return $id;
     }
 }

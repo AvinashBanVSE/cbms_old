@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+
 import { splitCodes } from '../src/views/apps/authorization/client-contract.ts'
 
 test('reviewer codes are uppercased, trimmed of separators and de-duplicated', () => {

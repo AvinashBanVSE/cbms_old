@@ -24,6 +24,7 @@ final class BindBusinessOwnerAccount extends Command
         if (! $this->input->isInteractive() || ! Str::isUuid($business) || ! Str::isUuid($ownership)
             || preg_match('/^[A-Z]{2}[0-9]{4}$/D', $code) !== 1 || ($previous !== null && preg_match('/^[A-Z]{2}[0-9]{4}$/D', (string) $previous) !== 1)) {
             $this->error('An interactive console and exact existing identifiers are required.');
+
             return self::FAILURE;
         }
         $this->warn('This designation changes hierarchical recovery jurisdiction, not legal ownership, permissions, credentials or sessions.');
@@ -34,9 +35,11 @@ final class BindBusinessOwnerAccount extends Command
             $accounts->bind($business, $ownership, $code, $previous === null ? null : (string) $previous);
         } catch (Throwable) {
             $this->error('Owner designation failed. Check the exact business, ownership link, account relationship and previous designation.');
+
             return self::FAILURE;
         }
         $this->info('Owner account designation saved. No permissions or credentials changed.');
+
         return self::SUCCESS;
     }
 }

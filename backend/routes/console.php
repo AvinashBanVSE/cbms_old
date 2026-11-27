@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 use App\Accounts\ExpiredSetupProofs;
+use App\Authorization\RestrictionChanges;
 use App\Commercial\SubscriptionRenewal;
+use App\Communication\BusinessNotifications;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
 
@@ -14,7 +16,7 @@ Artisan::command('commercial:renew-subscriptions', function (): void {
 Schedule::command('commercial:renew-subscriptions')->everyFiveMinutes()->withoutOverlapping();
 
 Artisan::command('authorization:audit-deny-expiry', function (): void {
-    app(\App\Authorization\RestrictionChanges::class)->auditExpired();
+    app(RestrictionChanges::class)->auditExpired();
 })->purpose('Audit scheduled restriction expiry without changing its effective time');
 
 Schedule::command('authorization:audit-deny-expiry')->everyMinute()->withoutOverlapping();
@@ -26,7 +28,7 @@ Artisan::command('accounts:purge-expired-setup-proofs', function (): void {
 Schedule::command('accounts:purge-expired-setup-proofs')->everyMinute()->withoutOverlapping();
 
 Artisan::command('notifications:deliver', function (): void {
-    \App\Communication\BusinessNotifications::deliverPending();
+    BusinessNotifications::deliverPending();
 })->purpose('Deliver configured business event notifications');
 
 Schedule::command('notifications:deliver')->everyMinute()->withoutOverlapping();

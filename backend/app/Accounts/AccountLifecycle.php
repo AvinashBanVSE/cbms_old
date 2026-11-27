@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace App\Accounts;
 
-use App\Approval\ApprovalPolicySources;
 use App\Approval\ApprovalPolicyChanges;
+use App\Approval\ApprovalPolicySources;
 use App\Authorization\AssignedScope;
-use App\Authorization\AuthorizationBoundary;
 use App\Authorization\AuthorizationAudit;
-use App\Authorization\OrganizationBusinessRoles;
+use App\Authorization\AuthorizationBoundary;
 use App\Authorization\AuthorizationVersion;
 use App\Authorization\EffectiveGrants;
 use App\Authorization\MainPortalAccess;
+use App\Authorization\OrganizationBusinessRoles;
 use App\Authorization\PermissionCatalogue;
 use App\Clients\ClientActivation;
 use Illuminate\Database\Query\Builder;
@@ -44,6 +44,7 @@ final class AccountLifecycle
         $business = $provider ? $scope : DB::table('customer_tenants')->where('id', $scope)->value('organization_id');
         abort_unless(is_string($business) && DB::table('business_identities')->where(['id' => $business,
             'kind' => $provider ? 'Sub-Portal' : 'Organization'])->exists(), 404);
+
         return $business;
     }
 
@@ -53,6 +54,7 @@ final class AccountLifecycle
         $business = $this->business($scope, $provider);
         $account = $this->account($scope, $code, $provider)->first();
         abort_if($account === null, 404);
+
         return $this->representation($account->state, $business, $account->user_id);
     }
 
@@ -98,6 +100,7 @@ final class AccountLifecycle
             PermissionCatalogue::revision(),
             ApprovalPolicySources::fingerprint($business->id, $actor, ApprovalPolicySources::RESTORE_ACCOUNT),
         ];
+
         return ['tenant_id' => $provider ? null : $scope, 'business_id' => $business->id, 'user_id' => $user, 'code' => $code,
             'expected_state' => $expected, 'state' => 'Active', 'session_version' => (int) $account->session_version,
             'fingerprint' => hash('sha256', json_encode($authority, JSON_THROW_ON_ERROR))];
@@ -118,6 +121,7 @@ final class AccountLifecycle
         // A compromised owner may be suspended; irreversible termination must not orphan the owner binding.
         abort_if($input['state'] === 'Terminated' && BusinessOwnerAccounts::isOwner($business, $account->user_id), 409,
             'Replace the designated Owner Account before termination.');
+
         return $this->apply($actor, $business, $account, $input['state'], $input['reason'], $provider);
     }
 
@@ -134,6 +138,7 @@ final class AccountLifecycle
             app(ApprovalPolicyChanges::class)->requireCompletedPlan($actor, ApprovalPolicySources::RESTORE_ACCOUNT, $plan, $approval, $reason);
         }
         $account = $this->account($scope, $plan['code'], $provider)->lockForUpdate()->first();
+
         return $this->apply($actor, $plan['business_id'], $account, 'Active', $reason, $provider, $approval);
     }
 
@@ -193,6 +198,7 @@ final class AccountLifecycle
         if (BusinessOwnerAccounts::isOwner($business, $user)) {
             $transitions = array_values(array_diff($transitions, ['Terminated']));
         }
+
         return ['state' => $state, 'allowed_transitions' => $transitions];
     }
 }

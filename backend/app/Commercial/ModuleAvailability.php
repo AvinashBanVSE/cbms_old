@@ -73,6 +73,7 @@ final class ModuleAvailability
     public function setAvailability(string $actor, string $module, string $kind, bool $available, int $version, string $reason): array
     {
         $portal = $this->portalBusiness();
+
         return app(ApprovalPolicyChanges::class)->submitConfiguration($actor, $portal, ApprovalPolicySources::MODULE_AVAILABILITY,
             ['module' => $module, 'kind' => $kind, 'available' => $available, 'expected_version' => $version, 'reason' => $reason]);
     }
@@ -87,6 +88,7 @@ final class ModuleAvailability
     {
         $portal = DB::table('portal_installation')->where(['id' => 1, 'stage' => 'ready'])->value('portal_id');
         abort_unless(is_string($portal), 403);
+
         return $portal;
     }
 
@@ -116,6 +118,7 @@ final class ModuleAvailability
         $command = ['module' => $input['module'], 'expected_version' => $version, 'reason' => $input['reason'], ...($availability
             ? ['kind' => $kind, 'available' => (bool) $input['available']]
             : ['target_business' => $input['target_business'], 'decision' => $input['decision']])];
+
         return ['input' => $command, 'context' => (array) $context, 'before' => $row === null ? null : (array) $row];
     }
 
@@ -132,6 +135,7 @@ final class ModuleAvailability
             DB::table('business_module_applicability')->where($binding)->update(['available' => $input['available'], 'version' => $version + 1]);
             $this->audit($actor, null, 'commercial.module_availability_changed', ['module' => $module, 'entity_kind' => $input['kind'], 'before' => (bool) $before,
                 'after' => $input['available'], 'version' => $version + 1, 'reason' => $input['reason'], 'approval_id' => $approval]);
+
             return ['available' => $input['available'], 'version' => $version + 1];
         }
         $business = $input['target_business'];
@@ -141,15 +145,18 @@ final class ModuleAvailability
         DB::table('business_module_overrides')->upsert([...$binding, 'decision' => $input['decision'], 'version' => $version + 1], ['module_code', 'business_id']);
         $this->audit($actor, $business, 'commercial.module_override_changed', ['module' => $module, 'before' => $before ?? 'inherit',
             'after' => $input['decision'], 'version' => $version + 1, 'reason' => $input['reason'], 'approval_id' => $approval]);
+
         return ['decision' => $input['decision'], 'version' => $version + 1];
     }
 
     public function reviewSummary(array $input): array
     {
         return ['Module' => DB::table('business_module_definitions')->where('code', $input['module'])->value('name') ?? 'Unavailable module',
-            ... (isset($input['kind']) ? ['Entity type' => $input['kind'], 'Available' => $input['available'] ? 'Yes' : 'No']
+            ...(isset($input['kind']) ? ['Entity type' => $input['kind'], 'Available' => $input['available'] ? 'Yes' : 'No']
                 : ['Business' => DB::table('business_identities')->where('id', $input['target_business'])->value('professional_name') ?? 'Unavailable business',
-                    'Override' => match ($input['decision']) { 'grant' => 'Complimentary grant', 'restrict' => 'Restrict', default => 'Inherit subscription' }]),
+                    'Override' => match ($input['decision']) {
+                        'grant' => 'Complimentary grant', 'restrict' => 'Restrict', default => 'Inherit subscription'
+                    }]),
             'Expected version' => $input['expected_version'], 'Reason' => $input['reason']];
     }
 

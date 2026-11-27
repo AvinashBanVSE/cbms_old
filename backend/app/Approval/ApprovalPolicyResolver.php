@@ -46,5 +46,4 @@ final class ApprovalPolicyResolver
     {
         return $policy === null ? [] : ApprovalStages::decode($policy->stages);
     }
-
 }

@@ -96,5 +96,4 @@ final class TrustedOwnership
                     ->whereColumn('shop_owner.business_id', 'mapping.shop_id');
             })->exists();
     }
-
 }

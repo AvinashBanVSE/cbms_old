@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use SensitiveParameter;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
 
 /** Sole administrative password/MFA recovery writer for non-installation accounts. */
@@ -78,6 +79,7 @@ final class AccountRecovery
         $state = [$context, $target->state, $target->session_version, $target->email, $target->password,
             $previous, $factor, AuthorizationVersion::businessEpochs(array_values(array_unique([$business, $context['provider_id']]))),
             AuthorizationVersion::accountEpochs([$actor, $target->user_id])];
+
         return ['input' => $input, 'user_id' => $target->user_id, 'context_fingerprint' => hash('sha256', json_encode($state, JSON_THROW_ON_ERROR))];
     }
 
@@ -86,8 +88,9 @@ final class AccountRecovery
     {
         try {
             $this->context($actor, $business, false);
+
             return true;
-        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $exception) {
+        } catch (HttpExceptionInterface $exception) {
             if (in_array($exception->getStatusCode(), [403, 404], true)) {
                 return false;
             }
@@ -115,6 +118,7 @@ final class AccountRecovery
             $scope = $tenant->id;
             $providerId = $tenant->provider_id;
         }
+
         return ['business_id' => $business, 'scope' => $scope, 'provider' => $provider, 'provider_id' => $providerId,
             'authority' => $authority, 'accounts' => $provider ? 'provider_accounts' : 'customer_accounts',
             'setups' => $provider ? 'provider_user_setups' : 'organization_user_setups', 'scope_column' => $provider ? 'provider_id' : 'tenant_id'];
@@ -133,6 +137,7 @@ final class AccountRecovery
     {
         $recent = $previous?->last_issued_at !== null && now()->subHour()->lt($previous->last_issued_at);
         abort_if($recent && ($previous->issue_count >= 4 || now()->subMinute()->lt($previous->last_issued_at)), 429);
+
         return $recent;
     }
 
@@ -179,6 +184,7 @@ final class AccountRecovery
                 'session_version_before' => (int) $target->session_version, 'session_version_after' => (int) $target->session_version + 1], JSON_THROW_ON_ERROR),
         ]);
         BusinessNotifications::record($business, 'account.recovery_started', $eventId);
+
         // In-memory handoff only: the workflow removes this before returning any public response.
         return ['_recovery_delivery' => ['scope' => $context['scope'], 'provider' => $context['provider'], 'scope_column' => $context['scope_column'],
             'code' => $input['code'], 'secret' => $secret, 'event_id' => $eventId, 'user_id' => $user, 'actor' => $actor]];
@@ -200,6 +206,7 @@ final class AccountRecovery
                     'delivery' => $sent ? 'sent' : 'failed', 'source' => 'api'], JSON_THROW_ON_ERROR),
             ]);
         }
+
         return $sent ? 'sent' : 'failed';
     }
 }

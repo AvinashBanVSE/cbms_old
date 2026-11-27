@@ -1,6 +1,7 @@
 'use client'
 
 import { useRef, useState } from 'react'
+
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api, EntityPicker, Pager, usePage } from './client'
@@ -17,28 +18,38 @@ export function AccessOperations() {
   const [binding, setBinding] = useState<AccessBinding | null>(null)
   const [busy, setBusy] = useState(false)
   const requiresUser = operation === 'direct_access' || operation === 'account_restore'
+
   function choose(entity: Entity | null) {
     setSelected(entity); setBinding(null); setCode('')
   }
+
   function load() {
     if (busy || !selected || (requiresUser && !code)) return
     const business = selected.id
     const tenant = selected.tenant_id
+
     if (operation === 'account_provision') {
       if (selected.kind === 'Sub-Portal') setBinding({ operation, business, tenant: null })
       else if (tenant) setBinding({ operation, business, tenant })
+
       return
     }
+
     if (operation === 'account_restore' && selected.kind === 'Sub-Portal') {
-      setBinding({ operation, tenant: null, business, code }); return
+      setBinding({ operation, tenant: null, business, code });
+
+ return
     }
+
     if (!tenant) return
+
     switch (operation) {
       case 'account_restore': setBinding({ operation, tenant, code }); break
       case 'direct_access': setBinding({ operation, tenant, business, code }); break
       case 'delegate_access': setBinding({ operation, tenant, business }); break
     }
   }
+
   return <section className='space-y-3 border-t pt-4'>
     <h2 className='font-medium'>Access operation requests</h2>
     <p className='text-sm text-muted-foreground'>Select an authorized target to submit or review requests. Execution and review are independent permissions. The server determines the applicable policy and eligible reviewers.</p>
@@ -58,6 +69,7 @@ function UserCodePicker({ operation, business, value, onChange, disabled }: { op
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
   const { data, error, loading } = usePage<Page<{ code: string }>>(`${accessActionUsersPath(operation, business)}?search=${encodeURIComponent(search)}&page=${page}`)
+
   return <div className='space-y-2'>
     <label className='block text-sm'>Search user code<Input value={search} maxLength={6} disabled={disabled} onChange={event => { setSearch(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')); setPage(1) }} /></label>
     {error && <p role='alert'>{error}</p>}{loading && <p>Loading users…</p>}
@@ -77,16 +89,20 @@ function BoundOperation({ binding, canExecute, busy, setBusy }: { binding: Acces
   const permissionCatalogue = usePage<AccessPermissionCatalogue>(accessActionPermissionsPath(binding), revision)
   const labels = permissionCatalogue.data?.labels ?? {}
   const refresh = () => setRevision(value => value + 1)
+
   async function run(path: string, body: unknown, decision = false) {
     if (submitting.current) return
     submitting.current = true
     setBusy(true); setMessage(''); setFailure('')
+
     try {
       const result = await api<AccessResponse>(path, 'POST', body)
+
       setMessage(decision && result.status !== 'approved' ? approvalResult(result.status ?? 'unknown') : accessSubmissionResult(result))
     } catch (error) { setFailure(error instanceof Error ? error.message : String(error)) }
     finally { refresh(); submitting.current = false; setBusy(false) }
   }
+
   return <div className='space-y-3 rounded border p-3'>
     <h3 className='font-medium'>{accessPolicyOperations[binding.operation]}</h3>
     <Button variant='outline' disabled={busy} onClick={refresh}>Refresh target and requests</Button>
@@ -121,6 +137,7 @@ function DelegationRevocations({ binding, labels, busy, onRevoke }: { labels: Re
   const [selected, setSelected] = useState<string | null>(null)
   const [reason, setReason] = useState('')
   const grants = usePage<Page<RevocableDelegation>>(delegationListPath(binding, page))
+
   return <section className='space-y-2 border-t pt-3'>
     <h4 className='font-medium'>Unexpired delegations</h4>
     <p className='text-sm text-muted-foreground'>Includes currently unusable delegations. A listed grant is not proof of effective access.</p>
@@ -161,9 +178,11 @@ function OperationForm({ binding, current, catalogue, busy, onSubmit }: { catalo
   const requiresPermission = binding.operation === 'account_provision' || binding.operation === 'delegate_access'
   const restriction = direct !== undefined && ((direct.associated && !associated) || (direct.in_scope && !inScope) || direct.actions.some(action => !permissionCodes.includes(action)))
   const reasonRequired = restriction || binding.operation === 'account_restore' || binding.operation === 'delegate_access' || (direct !== undefined && catalogue?.scope_editable === false && permissionCodes.some(action => !direct.actions.includes(action)))
+
   function submit() {
     if (busy || (reasonRequired && !reason.trim()) || (requiresPermission && permissionCodes.length === 0)) return
     const common = { ...(reason.trim() ? { reason: reason.trim() } : {}) }
+
     switch (binding.operation) {
       case 'account_provision': onSubmit(provider ? { ...common, email, permission: permissionCodes[0] } : { ...common, email, business_id: binding.business, actions: permissionCodes }); break
       case 'direct_access': if (direct) onSubmit({ ...common, associated, in_scope: inScope, actions: permissionCodes }); break
@@ -171,6 +190,7 @@ function OperationForm({ binding, current, catalogue, busy, onSubmit }: { catalo
       case 'account_restore': if (lifecycle?.allowed_transitions.includes(state)) onSubmit({ ...common, state, expected_state: lifecycle.state }); break
     }
   }
+
   return <form className='space-y-3' onSubmit={event => { event.preventDefault(); submit() }}>
     <fieldset disabled={busy} className='space-y-2'>
       {binding.operation === 'account_provision' && <label className='block text-sm'>Account email<Input type='email' required maxLength={254} value={email} onChange={event => setEmail(event.target.value)} /></label>}

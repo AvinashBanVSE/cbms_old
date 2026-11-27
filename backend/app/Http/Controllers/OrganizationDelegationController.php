@@ -48,12 +48,14 @@ final class OrganizationDelegationController
             'reason' => 'sometimes|required|string|max:500', 'independent_reviewers' => 'missing', 'reviewers' => 'missing',
         ]);
         $result = $changes->submitMappingAccess((string) Auth::id(), ApprovalPolicySources::DELEGATE_ACCESS, $tenant, $business, $data['code'], $data);
+
         return response()->json($result, ($result['status'] ?? null) === 'pending' ? 202 : 201)->header('Cache-Control', 'no-store');
     }
 
     public function approvals(string $tenant, string $business, ApprovalPolicyChanges $changes): JsonResponse
     {
         abort_unless(Auth::check(), 401);
+
         return response()->json($changes->mappingAccessInbox((string) Auth::id(), ApprovalPolicySources::DELEGATE_ACCESS, $tenant, $business, null))->header('Cache-Control', 'no-store');
     }
 
@@ -62,6 +64,7 @@ final class OrganizationDelegationController
         abort_unless(Auth::check(), 401);
         $decision = $request->validate(['decision' => 'required|in:approve,reject'])['decision'];
         $result = $changes->decideMappingAccess((string) Auth::id(), ApprovalPolicySources::DELEGATE_ACCESS, $tenant, $business, null, $change, $decision);
+
         return response()->json($result, $result['status'] === 'pending' ? 202 : 200)->header('Cache-Control', 'no-store');
     }
 

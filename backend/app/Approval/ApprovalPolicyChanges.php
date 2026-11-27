@@ -4,24 +4,24 @@ declare(strict_types=1);
 
 namespace App\Approval;
 
-use App\Authorization\AuthorizationAudit;
+use App\Accounts\AccountLifecycle;
 use App\Accounts\AccountProvisioning;
 use App\Accounts\AccountRecovery;
-use App\Commercial\ModuleAvailability;
-use App\Communication\BusinessNotifications;
-use App\Accounts\AccountLifecycle;
+use App\Authorization\AuthorizationAudit;
 use App\Authorization\AuthorizationBoundary;
+use App\Authorization\AuthorizationEvaluator;
 use App\Authorization\AuthorizationVersion;
+use App\Authorization\EffectiveGrants;
 use App\Authorization\EntityRoleAccess;
-use App\Authorization\OrganizationOnboardingAccess;
-use App\Authorization\OrganizationAccessDelegation;
 use App\Authorization\MainPortalAccess;
 use App\Authorization\MappingAccessChanges;
-use App\Authorization\OrganizationBusinessRoles;
 use App\Authorization\MappingPermissions;
+use App\Authorization\OrganizationAccessDelegation;
+use App\Authorization\OrganizationBusinessRoles;
+use App\Authorization\OrganizationOnboardingAccess;
 use App\Authorization\PermissionCatalogue;
-use App\Authorization\EffectiveGrants;
-use App\Authorization\AuthorizationEvaluator;
+use App\Commercial\ModuleAvailability;
+use App\Communication\BusinessNotifications;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Database\Query\Builder;
@@ -64,6 +64,7 @@ final class ApprovalPolicyChanges
         if ($operation === ApprovalPolicySources::POLICY_CHANGE) {
             return self::REVIEW_POLICY;
         }
+
         return self::ACTION_REVIEW_PERMISSIONS[$operation] ?? self::CONFIGURATION_REVIEW_PERMISSIONS[$operation]
             ?? EntityRoleAccess::ROLE_REVIEW_PERMISSIONS[$operation]
             ?? EntityRoleAccess::RESTRICTION_REVIEW_PERMISSIONS[$operation]
@@ -84,6 +85,7 @@ final class ApprovalPolicyChanges
         if ($this->access->allows($actor, self::MANAGE)) {
             return true;
         }
+
         return $business !== null && in_array($operation, ApprovalPolicySources::OPERATION_EDITOR_OPERATIONS, true)
             && $this->scopedPolicyAuthority($actor, $business, self::MANAGE);
     }
@@ -97,6 +99,7 @@ final class ApprovalPolicyChanges
     public function canManageAccessPolicy(string $actor, string $business, string $operation): bool
     {
         $this->accessPolicyContext($business, $operation);
+
         return $this->manager($actor, $business, $operation);
     }
 
@@ -634,6 +637,7 @@ final class ApprovalPolicyChanges
         if ($before !== null && ApprovalStages::unchangedOrShorter($old, $oldExpiry === null ? null : (int) $oldExpiry, $payload['stages'], $payload['expiry_minutes'])) {
             return true;
         }
+
         // A new business default may suppress an inherited default, even if the current actor
         // has a more specific policy. Conservatively flag the risk when another source exists.
         return ($before === null || $old === []) && ! DB::table('approval_policy_sources')
@@ -772,6 +776,7 @@ final class ApprovalPolicyChanges
 
             return $governor !== null && $governor === ($payload['governing_business_id'] ?? null);
         }
+
         return $this->manager($actor, $business, $operation);
     }
 
@@ -933,6 +938,7 @@ final class ApprovalPolicyChanges
         $affectedBusinesses = $rows->pluck('business_id')->merge($limits->pluck('business_id'))
             ->merge(array_column($delegations, 'business_id'))->unique()->values()->all();
         $lifecycle = AuthorizationVersion::businessEpochs($affectedBusinesses);
+
         return ['beneficiaries' => $beneficiaries, 'fingerprint' => hash('sha256', json_encode([
             $rows, $roles, $limits, $delegations, $versions, $boundary, $lifecycle,
             AuthorizationVersion::accountEpochs($beneficiaries),
@@ -976,6 +982,7 @@ final class ApprovalPolicyChanges
             ]);
             // Audit the authorization request without copying account email into the audit log.
             $this->audit->audit('account.provisioning_requested', $id, $actor, ['business_id' => $business, 'tenant_id' => $tenant, 'actions' => $plan['actions']]);
+
             return ['id' => $id, 'status' => 'pending'];
         }, attempts: 3);
     }
@@ -983,6 +990,7 @@ final class ApprovalPolicyChanges
     public function decideProvisioning(string $actor, string $business, ?string $tenant, string $id, string $decision): array
     {
         abort_unless(in_array($decision, ['approve', 'reject'], true), 422);
+
         return DB::transaction(function () use ($actor, $business, $tenant, $id, $decision): array {
             $this->lockCatalogue();
             $writer = app(AccountProvisioning::class);
@@ -992,6 +1000,7 @@ final class ApprovalPolicyChanges
             abort_if($change === null, 404);
             $payload = json_decode($change->payload, true, flags: JSON_THROW_ON_ERROR);
             abort_unless(($payload['plan']['business_id'] ?? null) === $business && array_key_exists('tenant_id', $payload['plan']) && $payload['plan']['tenant_id'] === $tenant, 404);
+
             return $this->decideLocked($change, $actor, $decision,
                 function (array $payload) use ($change, $writer, $business, $tenant): bool {
                     $plan = $payload['plan'];
@@ -1005,6 +1014,7 @@ final class ApprovalPolicyChanges
                         }
                         throw $exception;
                     }
+
                     return $current === $plan && $this->requestMatches($change, $this->provisioningFingerprint($change->requester_id, $current));
                 },
                 fn (array $payload): array => ['user_code' => $writer->create($change->requester_id, $payload['plan'], $id),
@@ -1034,6 +1044,7 @@ final class ApprovalPolicyChanges
                     'reason' => $payload['reason'],
                 ]];
         }
+
         return $result;
     }
 
@@ -1061,6 +1072,7 @@ final class ApprovalPolicyChanges
                 'created_at' => now(), 'updated_at' => now(),
             ]);
             $this->audit->audit($provider ? 'provider_user.restoration_requested' : 'organization_user.restoration_requested', $id, $actor, ['business_id' => $business, 'tenant_id' => $plan['tenant_id'], 'user_id' => $plan['user_id']]);
+
             return ['id' => $id, 'status' => 'pending'];
         }, attempts: 3);
     }
@@ -1068,6 +1080,7 @@ final class ApprovalPolicyChanges
     public function decideAccountRestoration(string $actor, string $tenant, string $code, string $id, string $decision, bool $provider = false): array
     {
         abort_unless(in_array($decision, ['approve', 'reject'], true), 422);
+
         return DB::transaction(function () use ($actor, $tenant, $code, $id, $decision, $provider): array {
             $this->lockCatalogue();
             $business = app(AccountLifecycle::class)->business($tenant, $provider);
@@ -1078,6 +1091,7 @@ final class ApprovalPolicyChanges
             abort_unless($payload['plan']['tenant_id'] === ($provider ? null : $tenant) && $payload['plan']['code'] === $code
                 && $payload['plan']['business_id'] === $change->business_id, 404);
             $writer = app(AccountLifecycle::class);
+
             return $this->decideLocked($change, $actor, $decision,
                 function (array $payload) use ($change, $writer, $tenant, $code, $provider): bool {
                     try {
@@ -1090,6 +1104,7 @@ final class ApprovalPolicyChanges
                         }
                         throw $exception;
                     }
+
                     return $current === $payload['plan'] && $this->requestMatches($change, $current['fingerprint']);
                 },
                 fn (array $payload): array => $writer->restore($change->requester_id, $payload['plan'], $payload['reason'], $id),
@@ -1121,6 +1136,7 @@ final class ApprovalPolicyChanges
                 'requester_id' => $row->requester_id, 'expires_at' => $row->expires_at,
                 'payload' => ['expected_state' => $payload['plan']['expected_state'], 'state' => 'Active', 'reason' => $payload['reason']]];
         }
+
         return $result;
     }
 
@@ -1138,6 +1154,7 @@ final class ApprovalPolicyChanges
             PermissionCatalogue::requireActiveGrantMutation([$action]);
             abort_if($requireExisting && ! in_array($action, $current['actions'], true), 404);
             $current['actions'] = $enabled ? array_values(array_unique([...$current['actions'], $action])) : array_values(array_diff($current['actions'], [$action]));
+
             return $this->submitMappingAccessLocked($actor, ApprovalPolicySources::DIRECT_ACCESS, $tenant, $business, $code, [...$current, 'reason' => $reason]);
         }, attempts: 3);
     }
@@ -1186,12 +1203,14 @@ final class ApprovalPolicyChanges
             'created_at' => now(), 'updated_at' => now(),
         ]);
         $this->audit->audit('organization_access.change_requested', $id, $actor, ['business_id' => $business, 'operation' => $operation, 'user_id' => $plan['user_id']]);
+
         return ['id' => $id, 'status' => 'pending'];
     }
 
     public function decideMappingAccess(string $actor, string $operation, string $tenant, string $business, ?string $code, string $id, string $decision): array
     {
         abort_unless(in_array($operation, ApprovalPolicySources::MAPPING_ACCESS_OPERATIONS, true) && in_array($decision, ['approve', 'reject'], true), 422);
+
         return DB::transaction(function () use ($actor, $operation, $tenant, $business, $code, $id, $decision): array {
             $this->lockCatalogue();
             if ($operation === ApprovalPolicySources::DIRECT_ACCESS) {
@@ -1206,6 +1225,7 @@ final class ApprovalPolicyChanges
             abort_unless($payload['plan']['tenant_id'] === $tenant && $payload['plan']['business_id'] === $business
                 && ($code === null || $payload['plan']['code'] === $code), 404);
             $writer = app(MappingAccessChanges::class);
+
             return $this->decideLocked($change, $actor, $decision,
                 function (array $payload) use ($change, $writer, $operation, $tenant, $business): bool {
                     try {
@@ -1218,6 +1238,7 @@ final class ApprovalPolicyChanges
                         }
                         throw $exception;
                     }
+
                     return $current === $payload['plan'] && $this->requestMatches($change, $current['fingerprint']);
                 },
                 fn (array $payload): array => $writer->apply($change->requester_id, $payload['plan'], $id, $payload['reason']),
@@ -1257,6 +1278,7 @@ final class ApprovalPolicyChanges
                 'requester_id' => $row->requester_id, 'expires_at' => $row->expires_at,
                 'payload' => ['code' => $payload['plan']['code'], 'before' => $payload['plan']['before'], 'after' => $payload['plan']['after'], 'reason' => $payload['reason']]];
         }
+
         return $result;
     }
 
@@ -1307,14 +1329,17 @@ final class ApprovalPolicyChanges
     public function decideCatalogue(string $actor, string $id, string $decision): array
     {
         abort_unless(in_array($decision, ['approve', 'reject'], true), 422);
+
         return DB::transaction(function () use ($actor, $id, $decision): array {
             $portal = $this->lockCatalogue();
             $change = DB::table('approval_policy_changes')->where(['id' => $id, 'business_id' => $portal, 'operation' => ApprovalPolicySources::CATALOGUE_EXPANSION])->lockForUpdate()->first();
             abort_if($change === null, 404);
+
             return $this->decideLocked($change, $actor, $decision,
                 function (array $payload) use ($portal, $change): bool {
                     $before = DB::table('permission_definitions')->where('code', $payload['code'])->lockForUpdate()->first();
                     $impact = $this->catalogueImpact($payload['code']);
+
                     return $before !== null && (int) $before->version === $payload['expected_version']
                         && ! array_key_exists('context_changes', $payload)
                         && PermissionCatalogue::expandsDefinition($before, $payload['active'], $payload['assignable'])
@@ -1364,8 +1389,7 @@ final class ApprovalPolicyChanges
     {
         abort_unless(in_array($operation, ApprovalPolicySources::TYPED_SETTING_AND_RECOVERY_OPERATIONS, true), 404);
 
-        $page = $this->accessTargets($operation, $search, fn (array $context): bool =>
-            $this->configurationAllowed($actor, $context['business_id'], $operation)
+        $page = $this->accessTargets($operation, $search, fn (array $context): bool => $this->configurationAllowed($actor, $context['business_id'], $operation)
             || $this->accessPolicyReviewerAllowed($actor, $context['business_id'], $operation));
         if ($operation === ApprovalPolicySources::RECOVER_ACCOUNT) {
             $page->getCollection()->each(function (object $entity) use ($actor, $operation): void {
@@ -1374,6 +1398,7 @@ final class ApprovalPolicyChanges
                 $entity->can_execute = $this->configurationAllowed($actor, $entity->id, $operation);
             });
         }
+
         return $page;
     }
 
@@ -1419,6 +1444,7 @@ final class ApprovalPolicyChanges
                 'requester_id' => $actor, 'status' => 'pending'])->lockForUpdate()->get() as $pending) {
                 if ($pending->expires_at !== null && now()->gte($pending->expires_at)) {
                     $this->finish($pending, $actor, 'expired');
+
                     continue;
                 }
                 $stored = json_decode($pending->payload, true, flags: JSON_THROW_ON_ERROR);
@@ -1437,6 +1463,7 @@ final class ApprovalPolicyChanges
 
             return ['id' => $id, 'status' => 'pending'];
         }, attempts: 3);
+
         return $this->finalizeTypedOperation($result);
     }
 
@@ -1468,6 +1495,7 @@ final class ApprovalPolicyChanges
             unset($result['_recovery_delivery']);
             $result['delivery'] = app(AccountRecovery::class)->deliver($delivery);
         }
+
         return $result;
     }
 
@@ -1516,6 +1544,7 @@ final class ApprovalPolicyChanges
                 function (array $payload) use ($request, $business, $operation): bool {
                     try {
                         $plan = $this->configurationPlan($request->requester_id, $business, $operation, $payload['plan']['input']);
+
                         return $plan === $payload['plan'] && $this->requestMatches($request, $plan['fingerprint']);
                     } catch (ValidationException) {
                         return false;
@@ -1527,6 +1556,7 @@ final class ApprovalPolicyChanges
                     }
                 }, fn (array $payload): array => $this->executeConfiguration($request->requester_id, $operation, $payload['plan'], $id));
         }, attempts: 3);
+
         return $this->finalizeTypedOperation($result);
     }
 
@@ -1550,10 +1580,12 @@ final class ApprovalPolicyChanges
                 }
                 if ($pending->expires_at !== null && now()->gte($pending->expires_at)) {
                     $this->finish($pending, $actor, 'expired');
+
                     continue;
                 }
                 if (! $this->lifecyclePolicyCurrent($pending, $stored)) {
                     $this->finish($pending, $actor, 'invalidated');
+
                     continue;
                 }
                 abort(409, 'A lifecycle policy change is already pending.');
@@ -1566,6 +1598,7 @@ final class ApprovalPolicyChanges
                 'created_at' => now(), 'updated_at' => now()]);
             $this->audit->audit('business.closure_policy_change_requested', $id, $actor,
                 ['business_id' => $business, 'target_state' => $plan['input']['target_state'], 'reason' => $plan['input']['reason']]);
+
             return ['status' => 'pending', 'approval_id' => $id, 'version' => $plan['input']['expected_version']];
         }, attempts: 3);
     }
@@ -1591,6 +1624,7 @@ final class ApprovalPolicyChanges
         abort_unless(app(BusinessClosureApproval::class)->policyPlan($plan['business_id'], $actor, $plan['input']) === $plan, 409);
         if ($approval === null) {
             abort_unless(ApprovalPolicySources::resolve($plan['business_id'], ApprovalPolicySources::POLICY_CHANGE, $actor)['stages'] === [], 422, 'Configured approval is required.');
+
             return;
         }
         $this->requireCompletedPlan($actor, self::LIFECYCLE_POLICY_CHANGE, $plan, $approval);
@@ -1607,9 +1641,11 @@ final class ApprovalPolicyChanges
             abort_unless($request->status === 'pending', 409);
             if ($decision === 'withdraw') {
                 abort_unless($request->requester_id === $actor && $this->access->allows($actor, BusinessClosureApproval::MANAGE), 403);
+
                 return $this->finish($request, $actor, $request->expires_at !== null && now()->gte($request->expires_at) ? 'expired' : 'withdrawn');
             }
             abort_unless($this->canReviewPolicyChanges($actor, $business), 403);
+
             return $this->decideLocked($request, $actor, $decision,
                 fn (array $payload): bool => $this->lifecyclePolicyCurrent($request, $payload['plan']),
                 fn (array $payload): array => app(BusinessClosureApproval::class)->executePolicy($request->requester_id, $payload['plan'], $id),
@@ -1646,6 +1682,7 @@ final class ApprovalPolicyChanges
                 break;
             }
         }
+
         return $rows;
     }
 

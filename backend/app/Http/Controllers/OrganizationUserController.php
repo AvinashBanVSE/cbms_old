@@ -94,6 +94,7 @@ final class OrganizationUserController
     public function provisioningApprovals(string $tenant, string $business, ApprovalPolicyChanges $changes): JsonResponse
     {
         abort_unless(Auth::check(), 401);
+
         return response()->json($changes->provisioningInbox((string) Auth::id(), $business, $tenant))->header('Cache-Control', 'no-store');
     }
 
@@ -101,6 +102,7 @@ final class OrganizationUserController
     {
         abort_unless(Auth::check(), 401);
         $decision = $request->validate(['decision' => 'required|in:approve,reject'])['decision'];
+
         return $this->provisioningResponse($tenant, $changes->decideProvisioning((string) Auth::id(), $business, $tenant, $change, $decision), 200);
     }
 
@@ -110,6 +112,7 @@ final class OrganizationUserController
             $result['delivery'] = $this->issue($tenant, $result['user_code'], $result['_provisioning_actor'] ?? null) ? 'sent' : 'failed';
         }
         unset($result['_provisioning_actor']);
+
         return response()->json($result, ($result['status'] ?? null) === 'pending' ? 202 : $success)->header('Cache-Control', 'no-store');
     }
 

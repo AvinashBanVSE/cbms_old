@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Accounts\PortalOwnerRecovery;
+use App\Approval\ApprovalPolicySources;
 use App\Authorization\AuthorizationEvaluator;
 use App\Authorization\CustomerPermissionGrants;
 use App\Authorization\EffectiveGrants;
@@ -13,6 +15,7 @@ use App\Authorization\ProviderAccess;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Tests\Support\CreatesMappingRecords;
 use Tests\TestCase;
@@ -161,7 +164,7 @@ final class PlatformBoundaryTest extends TestCase
         $this->assertTrue($access->portal($user));
         $this->assertTrue($access->manages($user, $this->shop));
         $this->assertTrue($access->canGrant($user, $this->shop, ['mapping.initiate']));
-        $operation = \App\Approval\ApprovalPolicySources::DENY_REMOVE;
+        $operation = ApprovalPolicySources::DENY_REMOVE;
         $reviewPermission = EntityRoleAccess::RESTRICTION_REVIEW_PERMISSIONS[$operation];
         $this->assertFalse($access->canReviewRestriction($user, $this->shop, $operation, 'mapping.initiate'));
         DB::table('portal_grants')->insert([...$this->scope($user, $this->portal), 'permission' => $reviewPermission]);
@@ -218,7 +221,7 @@ final class PlatformBoundaryTest extends TestCase
         $this->assertDatabaseHas('provider_account_permissions', ['user_id' => $user, 'permission' => ProviderAccess::DIRECTORY]);
 
         $password = 'test-only-customer-password';
-        DB::table('users')->where('id', $user)->update(['password' => \Illuminate\Support\Facades\Hash::make($password)]);
+        DB::table('users')->where('id', $user)->update(['password' => Hash::make($password)]);
         $identity = DB::table('users')->where('id', $user)->first(['code', 'email']);
         $this->postJson('/api/v1/login', ['code' => $identity->code, 'email' => $identity->email, 'password' => $password])->assertUnauthorized();
 
@@ -237,7 +240,7 @@ final class PlatformBoundaryTest extends TestCase
         DB::table('entity_user_scopes')->insert($this->scope($owner, $this->portal));
         DB::table('portal_grants')->insert([...$this->scope($owner, $this->portal), 'permission' => MainPortalAccess::ADMINISTRATION_PERMISSION]);
         $this->assertTrue(app(MainPortalAccess::class)->hasAdministrativePath());
-        $this->assertTrue(app(\App\Accounts\PortalOwnerRecovery::class)->hasRecoverableAdministrativePath());
+        $this->assertTrue(app(PortalOwnerRecovery::class)->hasRecoverableAdministrativePath());
         $this->customer($owner, $this->organization, true);
         DB::table('customer_permissions')->insert([...$this->scope($owner, $this->organization), 'action' => 'clients.activate']);
         $this->assertFalse(EffectiveGrants::for($owner, null)->exists());

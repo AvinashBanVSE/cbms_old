@@ -124,6 +124,7 @@ final class BusinessClosureApproval
         $business = $plan['business_id'];
         app(ApprovalPolicyChanges::class)->requireLifecyclePolicyExecution($actor, $plan, $approval);
         $input = $plan['input'];
+
         return $this->applyPolicy($business, $actor, $input['target_state'], $plan['definition'],
             $this->policyQuery($business, $input['target_state'])->first(), $input['cancel_pending'], $approval,
             $input['reason'], $input['risk_confirmed']);
@@ -308,6 +309,7 @@ final class BusinessClosureApproval
         foreach (DB::table('business_closure_votes')->where('approval_id', $approval)->orderBy('stage')->orderBy('reviewer_id')->get() as $row) {
             $votes[(int) $row->stage][] = $row->reviewer_id;
         }
+
         return $votes;
     }
 
@@ -318,6 +320,7 @@ final class BusinessClosureApproval
             return true;
         }
         $stage = ApprovalStages::decode($request->stages)[(int) $request->stage] ?? null;
+
         return $canReview && $stage !== null && ($this->authorizedReviewer($request->requester_id))($actor)
             && in_array($actor, $stage['reviewers'], true);
     }
@@ -330,6 +333,7 @@ final class BusinessClosureApproval
             return false;
         }
         $command = json_decode($request->command, true, flags: JSON_THROW_ON_ERROR);
+
         return $lifecycleVersion === $command['expected_version']
             && $this->policyCurrent($request->business_id, $command['state'], $request)
             && $this->access->allows($request->requester_id, self::EXECUTE)
@@ -370,11 +374,13 @@ final class BusinessClosureApproval
                 $votes = $this->votes($approval);
                 if (! ApprovalStages::recordedVotesCurrent($stages, $votes, $index, $authorized)) {
                     $this->finish($request, $actor, 'stale', $command['state']);
+
                     return ['status' => 'stale'];
                 }
                 foreach ($stages as $stage) {
                     if (count(array_filter($stage['reviewers'], $authorized)) < $stage['required']) {
                         $this->finish($request, $actor, 'stale', $command['state']);
+
                         return ['status' => 'stale'];
                     }
                 }
@@ -410,6 +416,7 @@ final class BusinessClosureApproval
         if (count($stages) > 10 || ($expiry !== null && ($expiry < 1 || $expiry > 525600))) {
             throw ValidationException::withMessages(['approval' => 'The stored lifecycle approval policy is invalid.']);
         }
+
         return ['stages' => $stages, 'expiry' => $expiry];
     }
 
@@ -442,6 +449,7 @@ final class BusinessClosureApproval
         if ($policy === null || (int) $policy->version !== (int) $request->policy_version) {
             return false;
         }
+
         return is_string($request->fingerprint)
             && hash_equals($request->fingerprint, $this->requestFingerprint($request, $policy));
     }

@@ -6,6 +6,7 @@ namespace App\Authorization;
 
 use App\Approval\ApprovalPolicySources;
 use App\Approval\ApprovalStages;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -164,6 +165,7 @@ final class EntityRoles
             $stages = ApprovalStages::freeze($stages, $actor, $beneficiaries, fn (string $id): bool => $this->assignmentReviewer($id, $business, $actions, $sensitive, ApprovalPolicySources::EDIT));
             if ($stages === []) {
                 $this->applyEdit($business, $role, $actor, $data);
+
                 return ['id' => $role, 'version' => (int) $current->version + 1];
             }
 
@@ -299,6 +301,7 @@ final class EntityRoles
     public function revoke(string $actor, string $business, string $role, string $user, string $reason, bool $emergency = false): array
     {
         $this->requireRestrictionReason($reason);
+
         return DB::transaction(function () use ($actor, $business, $role, $user, $reason, $emergency): array {
             $this->lock($business);
             $this->requireManager($actor, $business);
@@ -319,6 +322,7 @@ final class EntityRoles
                     && hash_equals($pending->fingerprint, $this->requestFingerprint($business, $pending))
                     && ($pending->expires_at === null || now()->lt($pending->expires_at))) {
                     abort_unless($pending->requester_id === $actor && $pending->reason === $reason, 409);
+
                     return ['status' => 'pending', 'id' => $pending->id];
                 }
                 DB::table('entity_role_changes')->where('id', $pending->id)->update(['status' => 'invalidated']);
@@ -328,6 +332,7 @@ final class EntityRoles
                 if ($pending !== null) {
                     $this->changed($business, $actor, $role, 'assignment_blocked', ['user_id' => $user, 'reason' => $reason, 'emergency' => true]);
                 }
+
                 return ['assigned' => false];
             }
             $policy = $emergency ? ['stages' => [], 'expiry_minutes' => null]
@@ -335,6 +340,7 @@ final class EntityRoles
             $stages = ApprovalStages::freeze($policy['stages'], $actor, [$user], fn (string $id): bool => $this->assignmentReviewer($id, $business, $actions, false, ApprovalPolicySources::REVOKE));
             if ($stages === []) {
                 $this->applyRevocation($business, $role, $user, $actor, $reason, $emergency);
+
                 return ['assigned' => false];
             }
             $id = (string) Str::uuid7();
@@ -346,6 +352,7 @@ final class EntityRoles
             ];
             $this->storeRequest($business, $row, $stages);
             $this->audit->audit('entity_role.approval_requested', $id, $actor, ['business_id' => $business, ...$binding, 'operation' => ApprovalPolicySources::REVOKE, 'reason' => $reason]);
+
             return ['status' => 'pending', 'id' => $id];
         }, attempts: 3);
     }
@@ -364,6 +371,7 @@ final class EntityRoles
     {
         $this->requireRestrictionReason($reason);
         abort_if($expiresAt !== null, 422, 'Schedule expiry through an independent restriction approval.');
+
         return DB::transaction(function () use ($actor, $business, $user, $action, $reason, $expiresAt): array {
             $this->lock($business);
             $entity = $this->requireManager($actor, $business);
@@ -394,6 +402,24 @@ final class EntityRoles
         return app(RestrictionChanges::class)->request($actor, $business, $id, 'remove', ['reason' => $reason]);
     }
 
+    /**
+     * Eligible Direct Deny targets discovered under restriction authority, mirroring the same
+     * account-context rule deny() enforces. Deliberately not the clearance-management candidate
+     * source: an entity_roles.manage administrator must not need data_clearance.manage.
+     */
+    public function denyCandidates(string $actor, string $business, string $search): mixed
+    {
+        $this->requireManager($actor, $business);
+
+        return AuthorizationBoundary::apply(DB::table('users as principal')
+            ->crossJoin('business_identities as entity')
+            ->where('entity.id', $business), 'entity', 'principal.id')
+            ->where('principal.id', '!=', $actor)
+            ->when($search !== '', fn (Builder $query) => $query->whereRaw('LOWER(principal.code) LIKE ?', ['%'.mb_strtolower($search).'%']))
+            ->orderBy('principal.code')->orderBy('principal.id')
+            ->simplePaginate(25, ['principal.id', 'principal.code as label']);
+    }
+
     /** Validate mutations per field so moving a frozen permission into grant limits is also blocked. */
     private function lockContentsMutation(array $previous, array $proposed): void
     {
@@ -414,6 +440,7 @@ final class EntityRoles
         foreach (['actions', 'grant_actions'] as $field) {
             if ($revoke) {
                 array_push($existing, ...$proposed[$field]);
+
                 continue;
             }
             $before = $previous[$field] ?? [];

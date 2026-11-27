@@ -4,6 +4,10 @@ const nextConfig: NextConfig = {
   basePath: process.env.BASEPATH ?? '',
   reactStrictMode: true,
   pageExtensions: ['js', 'jsx', 'ts', 'tsx'],
+  rewrites: async () => [{
+    source: '/api/:path*',
+    destination: `${process.env.BACKEND_URL ?? 'http://127.0.0.1:19000'}/api/:path*`,
+  }],
   redirects: async () => {
     return [
       {

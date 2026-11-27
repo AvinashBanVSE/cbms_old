@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Accounts\BusinessOwnerAccounts;
 use App\Accounts\SetupDelivery;
 use App\Approval\ApprovalPolicyChanges;
 use App\Approval\ApprovalPolicySources;
@@ -13,10 +14,12 @@ use App\Models\User;
 use Illuminate\Contracts\Validation\UncompromisedVerifier;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Mail\Transport\ArrayTransport;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Tests\TestCase;
 
 final class ProviderAccountTest extends TestCase
@@ -82,7 +85,7 @@ final class ProviderAccountTest extends TestCase
         $this->postJson($approval, ['decision' => 'approve'])->assertConflict();
         $this->actingAs($operatorUser);
         $userId = User::where('code', $code)->value('id');
-        $this->assertSame(now()->addMinute()->toDateTimeString(), \Illuminate\Support\Carbon::parse(DB::table('provider_user_setups')->where('user_id', $userId)->value('otp_expires_at'))->toDateTimeString());
+        $this->assertSame(now()->addMinute()->toDateTimeString(), Carbon::parse(DB::table('provider_user_setups')->where('user_id', $userId)->value('otp_expires_at'))->toDateTimeString());
         preg_match('/One-time code: (\d{6})/', $transport->messages()->last()->getOriginalMessage()->getTextBody(), $expiredOtp);
         $this->postJson($staff, $input)->assertUnprocessable();
         $this->postJson($staff.'/reissue', ['code' => $code])->assertTooManyRequests();
@@ -214,7 +217,7 @@ final class ProviderAccountTest extends TestCase
             }
             DB::table('ownership_holders')->insert(['id' => $holder, 'name' => 'Legal owner']);
             DB::table('ownership_links')->insert(['id' => $link, 'business_id' => $business, 'owner_id' => $holder]);
-            app(\App\Accounts\BusinessOwnerAccounts::class)->bind($business, $link, $code, null);
+            app(BusinessOwnerAccounts::class)->bind($business, $link, $code, null);
             $this->getJson($path)->assertOk()->assertJsonPath('allowed_transitions', ['Suspended', 'Deactivated']);
             $this->postJson($path, ['state' => 'Terminated', 'expected_state' => 'Active', 'reason' => 'End account'])->assertConflict();
             $this->postJson($path, ['state' => 'Suspended', 'expected_state' => 'Active', 'reason' => 'Compromised owner'])->assertOk()->assertJsonPath('state', 'Suspended');
@@ -229,12 +232,12 @@ final class ProviderAccountTest extends TestCase
             if ($business === $organization) {
                 DB::table('customer_business_associations')->insert(['user_id' => $replacement, 'business_id' => $organization, 'active' => true]);
             }
-            $bindings = app(\App\Accounts\BusinessOwnerAccounts::class);
+            $bindings = app(BusinessOwnerAccounts::class);
             $assertRejected = function (string $newCode, ?string $previous, int $status) use ($bindings, $business, $link, $user): void {
                 try {
                     $bindings->bind($business, $link, $newCode, $previous);
                     $this->fail('Invalid Owner replacement was accepted.');
-                } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $exception) {
+                } catch (HttpExceptionInterface $exception) {
                     $this->assertSame($status, $exception->getStatusCode());
                 }
                 $this->assertDatabaseHas('business_owner_accounts', ['ownership_link_id' => $link, 'user_id' => $user]);

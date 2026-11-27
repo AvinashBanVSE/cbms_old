@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Commercial;
 
-use Illuminate\Support\Facades\DB;
 use App\Configuration\GlobalBusinessSettings;
+use Illuminate\Support\Facades\DB;
 
 final class EffectiveEntitlements
 {
@@ -61,6 +61,7 @@ final class EffectiveEntitlements
         return ['business_id' => $business, 'feature_codes' => array_keys($features),
             ...($capacities === [] ? [] : ['capacities' => $capacities])];
     }
+
     /** Implemented module handlers must call this in addition to their independent authorization. */
     public function requireModule(string $business, string $module): void
     {

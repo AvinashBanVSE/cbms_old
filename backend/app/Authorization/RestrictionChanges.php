@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Authorization;
 
+use App\Accounts\PortalOwnerAccount;
 use App\Approval\ApprovalPolicySources;
 use App\Approval\ApprovalStages;
 use Illuminate\Support\Carbon;
@@ -52,6 +53,7 @@ final class RestrictionChanges
     private function fingerprint(object $deny, string $requester, string $operation): string
     {
         $business = $deny->business_id;
+
         return hash('sha256', json_encode(['restriction-operation-v1', $operation, $deny, PermissionCatalogue::revision(),
             AuthorizationVersion::businessEpochs([$business]),
             AuthorizationVersion::accountEpochs([$requester, $deny->user_id]),
@@ -108,6 +110,7 @@ final class RestrictionChanges
             }
             if ($stages === []) {
                 $this->applyChange($deny, $actor, $operation, $payload);
+
                 return ['id' => null, 'status' => 'executed'];
             }
             $change = (string) Str::uuid7();
@@ -170,6 +173,7 @@ final class RestrictionChanges
                 return ['id' => $id, 'status' => 'pending', 'stage' => $next];
             }
             $this->applyChange($deny, $change->requester_id, $change->operation, $payload, $id);
+
             return $this->finish($change, $actor, 'approved');
         }, attempts: 3);
     }
@@ -178,7 +182,7 @@ final class RestrictionChanges
     public function removeOwnerRecoveryDenies(string $portal, string $owner): array
     {
         abort_unless(app()->runningInConsole() && DB::transactionLevel() > 0, 403);
-        abort_unless(\App\Accounts\PortalOwnerAccount::binding()->where([
+        abort_unless(PortalOwnerAccount::binding()->where([
             'stage' => 'ready', 'portal_id' => $portal, 'owner_user_id' => $owner,
         ])->lockForUpdate()->first() !== null, 403);
         $denies = DB::table('entity_permission_denies')->where([
@@ -330,6 +334,7 @@ final class RestrictionChanges
     {
         DB::table('authorization_restriction_changes')->where('id', $change->id)->update(['status' => $status, 'updated_at' => now()]);
         $this->audit->audit('authorization.restriction_finished', $change->id, $actor, ['business_id' => $change->business_id, 'deny_id' => $change->deny_id, 'status' => $status]);
+
         return ['id' => $change->id, 'status' => $status];
     }
 

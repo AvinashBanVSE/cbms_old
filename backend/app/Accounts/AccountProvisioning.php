@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Accounts;
 
-use App\Approval\ApprovalPolicySources;
 use App\Approval\ApprovalPolicyChanges;
+use App\Approval\ApprovalPolicySources;
 use App\Authorization\AuthorizationAudit;
 use App\Authorization\AuthorizationBoundary;
 use App\Authorization\AuthorizationVersion;
@@ -54,6 +54,7 @@ final class AccountProvisioning
             return false;
         }
         $root = DB::table('customer_tenants')->where('id', $tenant)->value('organization_id');
+
         return $root === null ? $authority : ($business !== $root || $authority);
     }
 

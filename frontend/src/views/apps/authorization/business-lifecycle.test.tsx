@@ -1,0 +1,54 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+
+import { BusinessLifecycleSettings } from './business-lifecycle'
+
+function json(value: unknown, ok = true, status = 200) {
+  return { ok, status, json: vi.fn().mockResolvedValue(value) }
+}
+
+const entity = { id: 'biz-1', professional_name: 'Alpha Org', kind: 'Organization', can_execute: true, can_configure_closure: false, policy_states: [] }
+const lifecycle = { state: 'Active', version: 7, allowed_transitions: ['Suspended'] }
+const queue = { data: [{ id: 'request-1', request_kind: 'transition', reason: 'Planned maintenance', target_state: 'Suspended', can_decide: true, can_withdraw: false, stage: 0, expires_at: null }] }
+
+describe('BusinessLifecycleSettings', () => {
+  it('submits a versioned lifecycle transition with a reason', async () => {
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return Promise.resolve(json({ status: 'approved' }))
+      if (url.includes('authorization/lifecycle-targets')) return Promise.resolve(json({ data: [entity], next_page_url: null, prev_page_url: null }))
+      if (url.includes('/lifecycle/closure-approvals')) return Promise.resolve(json({ data: [] }))
+      if (url.endsWith('/lifecycle')) return Promise.resolve(json(lifecycle))
+
+      return Promise.resolve(json({ data: [] }))
+    })
+
+    vi.stubGlobal('fetch', fetchMock)
+    render(<BusinessLifecycleSettings />)
+
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Business entity' }), 'biz-1')
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'New status' }), 'Suspended')
+    await userEvent.type(screen.getByLabelText('Reason'), 'Planned maintenance')
+    await userEvent.click(screen.getByRole('button', { name: 'Submit status change' }))
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Business status updated.'))
+    const [, request] = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === 'POST') as [string, RequestInit]
+
+    expect(JSON.parse(String(request.body))).toMatchObject({ state: 'Suspended', expected_version: 7, reason: 'Planned maintenance' })
+  })
+
+  it('renders reviewer queue and prevents decisions for ineligible reviewers', async () => {
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('authorization/lifecycle-targets')) return Promise.resolve(json({ data: [entity], next_page_url: null, prev_page_url: null }))
+      if (url.includes('/lifecycle/closure-approvals')) return Promise.resolve(json({ ...queue, data: [{ ...queue.data[0], can_decide: false }] }))
+      if (url.endsWith('/lifecycle')) return Promise.resolve(json(lifecycle))
+
+      return Promise.resolve(json({ data: [] }))
+    }))
+    render(<BusinessLifecycleSettings />)
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Business entity' }), 'biz-1')
+    expect(await screen.findByText('Business status change · Suspended')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument()
+  })
+})

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Authorization;
 
+use App\Communication\BusinessNotifications;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -39,7 +40,7 @@ final class AuthorizationAudit
         if ($notification !== null) {
             $business = $action === 'authorization_scope.changed' ? ($details['anchor_id'] ?? null) : ($details['business_id'] ?? null);
             if ($business !== null) {
-                \App\Communication\BusinessNotifications::record($business, $notification, $eventId);
+                BusinessNotifications::record($business, $notification, $eventId);
             }
         }
     }

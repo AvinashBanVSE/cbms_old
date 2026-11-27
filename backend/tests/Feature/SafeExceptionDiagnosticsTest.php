@@ -24,8 +24,7 @@ final class SafeExceptionDiagnosticsTest extends TestCase
         $response = $this->postJson('/api/test-diagnostics', ['password' => 'test-only-secret-input']);
         $response->assertStatus(500)->assertExactJson(['message' => 'Server Error']);
         self::assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
-        Log::shouldHaveReceived('error')->once()->with('application.exception', \Mockery::on(static fn (array $context): bool =>
-            array_keys($context) === ['exception_type', 'source_file', 'source_line']
+        Log::shouldHaveReceived('error')->once()->with('application.exception', \Mockery::on(static fn (array $context): bool => array_keys($context) === ['exception_type', 'source_file', 'source_line']
             && $context['exception_type'] === QueryException::class
             && ! str_contains(json_encode($context, JSON_THROW_ON_ERROR), 'test-only-secret')));
     }

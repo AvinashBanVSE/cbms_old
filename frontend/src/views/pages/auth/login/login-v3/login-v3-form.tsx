@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, type FormEvent } from 'react'
+
 import { EyeIcon, EyeOffIcon } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -29,10 +30,13 @@ const LoginV3Form = () => {
     setBusy(true)
     setError('')
     setMessage('')
+
     try {
       const csrfResponse = await fetch('/api/v1/csrf', { credentials: 'include', cache: 'no-store' })
+
       if (!csrfResponse.ok) throw new Error('Unable to initialize a secure login session.')
       const csrf = (await csrfResponse.json()) as { token: string }
+
       const response = await fetch('/api/v1/login', {
         method: 'POST',
         credentials: 'include',
@@ -49,24 +53,33 @@ const LoginV3Form = () => {
           ...(stage === 'authenticator_required' ? { authenticator_code: authenticatorCode } : {})
         })
       })
+
       if (response.status === 204) {
         setPassword('')
         setAuthenticatorCode('')
         setStage('authenticated')
+
         return
       }
+
       if (response.status === 202) {
         const data = (await response.json()) as { stage?: string }
+
         if (data.stage === 'authenticator_required') {
           setStage('authenticator_required')
+
           return
         }
+
         if (data.stage === 'authenticator_enrollment_required') {
           setStage('authenticator_enrollment_required')
+
           return
         }
+
         throw new Error('Unexpected authentication response.')
       }
+
       if (response.status === 401) throw new Error('Invalid login credentials or authenticator code.')
       if (response.status === 429) throw new Error('Too many attempts. Please try again later.')
       if (response.status === 422) throw new Error('Please verify your User Code, login identifier and password.')
@@ -82,10 +95,13 @@ const LoginV3Form = () => {
     if (busy) return
     setBusy(true)
     setError('')
+
     try {
       const csrfResponse = await fetch('/api/v1/csrf', { credentials: 'include', cache: 'no-store' })
+
       if (!csrfResponse.ok) throw new Error('Unable to initialize a secure session.')
       const csrf = (await csrfResponse.json()) as { token: string }
+
       const response = await fetch('/api/v1/authenticator/' + action, {
         method: 'POST',
         credentials: 'include',
@@ -98,13 +114,16 @@ const LoginV3Form = () => {
           ? { password }
           : { password, code: enrollmentCode })
       })
+
       if (!response.ok) {
         if (response.status === 429) throw new Error('Too many attempts. Please try again later.')
         if (response.status === 401) throw new Error('Your enrollment session expired. Sign in again.')
         throw new Error('Unable to complete authenticator setup. Check your password and code.')
       }
+
       if (action === 'prepare') {
         const data = (await response.json()) as { setup_key?: string }
+
         if (!data.setup_key) throw new Error('Authenticator setup key was not returned.')
         setSetupKey(data.setup_key)
       } else {
