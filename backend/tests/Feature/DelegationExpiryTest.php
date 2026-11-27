@@ -8,6 +8,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Stringable;
 use Tests\TestCase;
 
 /**
@@ -63,13 +64,14 @@ final class DelegationExpiryTest extends TestCase
         $this->grantId = (string) Str::uuid7();
     }
 
-    private function seedGrant(\Stringable|string|null $endsAt = null): void
+    private function seedGrant(Stringable|string|null $endsAt = null, Stringable|string|null $startsAt = null): void
     {
         DB::table('organization_access_delegations')->insert([
             'id' => $this->grantId, 'tenant_id' => $this->tenant, 'business_id' => $this->shop,
             'recipient_id' => $this->recipientId, 'granted_by' => $this->issuerId,
             'allowed_actions' => json_encode(['mapping.initiate'], JSON_THROW_ON_ERROR),
-            'starts_at' => now()->subMinute(), 'ends_at' => $endsAt !== null ? (string) $endsAt : now()->addHour()->toDateTimeString(),
+            'starts_at' => $startsAt !== null ? (string) $startsAt : now()->subMinute()->toDateTimeString(),
+            'ends_at' => $endsAt !== null ? (string) $endsAt : now()->addHour()->toDateTimeString(),
         ]);
     }
 
@@ -99,5 +101,16 @@ final class DelegationExpiryTest extends TestCase
         $this->seedGrant(now()->subMinute());
 
         $this->assertFalse($this->recipientSeesDelegation());
+    }
+
+    public function test_a_delegation_that_has_not_started_confers_no_authority_yet(): void
+    {
+        $this->freezeTime();
+        $this->seedGrant(now()->addHour()->addMinute(), now()->addMinute());
+
+        $this->assertFalse($this->recipientSeesDelegation(), 'a delegation must not confer authority before its starts_at');
+
+        $this->travel(1)->minutes();
+        $this->assertTrue($this->recipientSeesDelegation(), 'a delegation becomes exercisable at its starts_at');
     }
 }
