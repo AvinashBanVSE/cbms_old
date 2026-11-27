@@ -208,6 +208,29 @@ final class DenyExceptionsTest extends TestCase
         $this->assertDatabaseCount('entity_deny_exceptions', 0);
     }
 
+    /** A pending restriction request past its own expires_at must be swept as expired when a new one is requested, not block it with 409. */
+    public function test_a_new_exception_request_sweeps_an_expired_pending_request_instead_of_conflicting(): void
+    {
+        $this->deny();
+        $target = $this->mappingRecord($this->shop);
+        $stale = $this->exceptions->save($this->manager->id, $this->shop, $this->user->id, [
+            'action' => 'mapping.history.view', 'scope' => DenyExceptions::RECORD, 'target_id' => $target,
+            'reason' => 'stale request', 'expected_version' => 0,
+        ]);
+        $this->assertSame('pending', $stale['status']);
+        DB::table('authorization_restriction_changes')->where('id', $stale['id'])->update(['expires_at' => now()->subMinute()]);
+
+        $fresh = $this->exceptions->save($this->manager->id, $this->shop, $this->user->id, [
+            'action' => 'mapping.history.view', 'scope' => DenyExceptions::RECORD, 'target_id' => $target,
+            'reason' => 'fresh request', 'expected_version' => 0,
+        ]);
+
+        $this->assertSame('pending', $fresh['status'], 'a fresh request must not be blocked by a stale expired one');
+        $this->assertNotSame($stale['id'], $fresh['id']);
+        $this->assertDatabaseHas('authorization_restriction_changes', ['id' => $stale['id'], 'status' => 'expired']);
+        $this->assertDatabaseHas('authorization_restriction_changes', ['id' => $fresh['id'], 'status' => 'pending']);
+    }
+
     /**
      * Unsupported selector names must not be accepted as a whole-action waiver.
      */
