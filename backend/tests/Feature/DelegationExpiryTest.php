@@ -64,7 +64,7 @@ final class DelegationExpiryTest extends TestCase
         $this->grantId = (string) Str::uuid7();
     }
 
-    private function seedGrant(Stringable|string|null $endsAt = null, Stringable|string|null $startsAt = null): void
+    private function seedGrant(Stringable|string|null $endsAt = null, Stringable|string|null $startsAt = null, bool $revoked = false): void
     {
         DB::table('organization_access_delegations')->insert([
             'id' => $this->grantId, 'tenant_id' => $this->tenant, 'business_id' => $this->shop,
@@ -72,6 +72,7 @@ final class DelegationExpiryTest extends TestCase
             'allowed_actions' => json_encode(['mapping.initiate'], JSON_THROW_ON_ERROR),
             'starts_at' => $startsAt !== null ? (string) $startsAt : now()->subMinute()->toDateTimeString(),
             'ends_at' => $endsAt !== null ? (string) $endsAt : now()->addHour()->toDateTimeString(),
+            'revoked_at' => $revoked ? now()->subMinute()->toDateTimeString() : null,
         ]);
     }
 
@@ -112,5 +113,12 @@ final class DelegationExpiryTest extends TestCase
 
         $this->travel(1)->minutes();
         $this->assertTrue($this->recipientSeesDelegation(), 'a delegation becomes exercisable at its starts_at');
+    }
+
+    public function test_a_revoked_delegation_confers_no_authority(): void
+    {
+        $this->seedGrant(revoked: true);
+
+        $this->assertFalse($this->recipientSeesDelegation(), 'a revoked delegation must stop conferring authority even while its window is live');
     }
 }
