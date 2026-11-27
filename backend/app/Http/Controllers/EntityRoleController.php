@@ -4,10 +4,15 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
-use App\Approval\ApprovalPolicySources;
+use App\Authorization\ClearanceAdministration;
+use App\Authorization\ClearanceChanges;
+use App\Authorization\DenyExceptions;
+use App\Authorization\EffectiveGrants;
 use App\Authorization\EntityRoleAccess;
 use App\Authorization\EntityRoles;
+use App\Authorization\MainPortalAccess;
 use App\Authorization\PermissionCatalogue;
+use App\Authorization\RestrictionChanges;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -23,7 +28,7 @@ final class EntityRoleController
         $actor = $this->actor();
         $data = $request->validate(['search' => 'nullable|string|max:100']);
         $access = app(EntityRoleAccess::class);
-        $portal = app(\App\Authorization\MainPortalAccess::class);
+        $portal = app(MainPortalAccess::class);
         $permissions = ['entity_roles.manage', 'authorization_scope.manage', EntityRoleAccess::SCOPE_REVIEW_PERMISSION, 'data_clearance.manage', ...array_values(EntityRoleAccess::CLEARANCE_REVIEW_PERMISSIONS), ...array_values(EntityRoleAccess::ROLE_REVIEW_PERMISSIONS), ...array_values(EntityRoleAccess::RESTRICTION_REVIEW_PERMISSIONS)];
         $global = $access->portal($actor) || $portal->allows($actor, 'authorization_scope.manage') || $portal->allows($actor, EntityRoleAccess::SCOPE_REVIEW_PERMISSION);
         foreach ([...array_values(EntityRoleAccess::ROLE_REVIEW_PERMISSIONS), ...array_values(EntityRoleAccess::RESTRICTION_REVIEW_PERMISSIONS)] as $permission) {
@@ -32,7 +37,7 @@ final class EntityRoleController
         $query = DB::table('business_identities as entity');
         if (! $global) {
             $query->where(fn ($visible) => $visible
-                ->whereIn('entity.id', \App\Authorization\EffectiveGrants::for($actor, null)->whereIn('grant.action', $permissions)->select('grant.business_id'))
+                ->whereIn('entity.id', EffectiveGrants::for($actor, null)->whereIn('grant.action', $permissions)->select('grant.business_id'))
                 ->orWhereIn('entity.id', $access->parentManagedChildren($actor))
                 ->orWhere(function ($children) use ($access, $actor): void {
                     foreach ([...array_values(EntityRoleAccess::ROLE_REVIEW_PERMISSIONS), ...array_values(EntityRoleAccess::RESTRICTION_REVIEW_PERMISSIONS)] as $permission) {
@@ -43,6 +48,7 @@ final class EntityRoleController
         if (! empty($data['search'])) {
             $query->whereRaw('LOWER(entity.professional_name) LIKE ?', ['%'.mb_strtolower($data['search']).'%']);
         }
+
         return response()->json($query->orderBy('entity.professional_name')->orderBy('entity.id')->simplePaginate(30, ['entity.id', 'entity.professional_name', 'entity.kind']))->header('Cache-Control', 'no-store');
     }
 
@@ -53,6 +59,7 @@ final class EntityRoleController
         $access = app(EntityRoleAccess::class);
         $actions = PermissionCatalogue::actions($entity->kind, assignable: true);
         $labels = PermissionCatalogue::labelsForKind($entity->kind);
+
         return response()->json(['data' => array_values(array_filter($actions, fn (string $action): bool => $access->canGrant($actor, $business, [$action]))),
             'removable' => array_values(array_filter(PermissionCatalogue::actions($entity->kind), fn (string $action): bool => $access->canRevokeRole($actor, $business, [$action]))),
             'can_set_grant_limits' => $access->canSetGrantLimits($actor, $business), 'labels' => (object) $labels,
@@ -63,6 +70,7 @@ final class EntityRoleController
     {
         $this->roles->requireManager($this->actor(), $business);
         $this->roles->role($business, $role);
+
         return response()->json(DB::table('organization_role_assignments as assignment')->join('users as user', 'user.id', '=', 'assignment.user_id')->where('assignment.role_id', $role)->orderBy('user.code')->simplePaginate(30, ['user.code']))->header('Cache-Control', 'no-store');
     }
 
@@ -165,7 +173,15 @@ final class EntityRoleController
     {
         $this->roles->requireManager($this->actor(), $business);
 
-        return response()->json(['data' => DB::table('entity_permission_denies')->where('business_id', $business)->orderBy('id')->get()])->header('Cache-Control', 'no-store');
+        // user_code is surfaced for administration screens; authorization still binds the
+        // restriction by the deny row id, never by a caller-supplied code.
+        $denies = DB::table('entity_permission_denies as deny')
+            ->join('users as beneficiary', 'beneficiary.id', '=', 'deny.user_id')
+            ->where('deny.business_id', $business)
+            ->orderBy('deny.id')
+            ->get(['deny.*', 'beneficiary.code as user_code']);
+
+        return response()->json(['data' => $denies])->header('Cache-Control', 'no-store');
     }
 
     public function deny(Request $request, string $business): JsonResponse
@@ -182,13 +198,15 @@ final class EntityRoleController
     {
         $data = $request->validate(['reason' => 'required|string|max:1000', 'reviewers' => 'missing', 'independent_reviewers' => 'missing']);
         $result = $this->roles->removeDeny($this->actor(), $business, $deny, $data['reason']);
+
         return response()->json($result, ($result['status'] ?? null) === 'pending' ? 202 : 200);
     }
 
     public function scheduleDenyExpiry(Request $request, string $business, string $deny): JsonResponse
     {
         $data = $request->validate(['reason' => 'required|string|max:1000', 'expires_at' => 'required|date|after:now', 'reviewers' => 'missing', 'independent_reviewers' => 'missing']);
-        $result = app(\App\Authorization\RestrictionChanges::class)->request($this->actor(), $business, $deny, 'expiry', ['reason' => $data['reason'], 'expires_at' => $data['expires_at']]);
+        $result = app(RestrictionChanges::class)->request($this->actor(), $business, $deny, 'expiry', ['reason' => $data['reason'], 'expires_at' => $data['expires_at']]);
+
         return response()->json($result, ($result['status'] ?? null) === 'pending' ? 202 : 200);
     }
 
@@ -207,21 +225,22 @@ final class EntityRoleController
     public function requestDenyException(Request $request, string $business): JsonResponse
     {
         $data = $request->validate([
-            ...\App\Authorization\DenyExceptions::rules(),
+            ...DenyExceptions::rules(),
             'user_id' => 'required|uuid',
             'reviewers' => 'missing', 'independent_reviewers' => 'missing',
         ]);
         $user = $data['user_id'];
         unset($data['user_id']);
 
-        $result = app(\App\Authorization\DenyExceptions::class)->save($this->actor(), $business, $user, $data);
+        $result = app(DenyExceptions::class)->save($this->actor(), $business, $user, $data);
+
         return response()->json($result, ($result['status'] ?? null) === 'pending' ? 202 : 200);
     }
 
     public function revokeDenyException(Request $request, string $business, string $exception): JsonResponse
     {
         $data = $request->validate(['reason' => 'required|string|max:1000']);
-        app(\App\Authorization\DenyExceptions::class)->remove($this->actor(), $business, $exception, $data['reason']);
+        app(DenyExceptions::class)->remove($this->actor(), $business, $exception, $data['reason']);
 
         return response()->json(['active' => false]);
     }
@@ -229,26 +248,30 @@ final class EntityRoleController
     public function clearanceBusinesses(Request $request): JsonResponse
     {
         $data = $request->validate(['source' => 'required|in:user,role', 'search' => 'nullable|string|max:100']);
-        return response()->json(app(\App\Authorization\ClearanceChanges::class)->businesses($this->actor(), $data['source'] === 'role', $data['search'] ?? ''))->header('Cache-Control', 'no-store');
+
+        return response()->json(app(ClearanceChanges::class)->businesses($this->actor(), $data['source'] === 'role', $data['search'] ?? ''))->header('Cache-Control', 'no-store');
     }
 
     public function clearanceCandidates(Request $request, string $business): JsonResponse
     {
         $data = $request->validate(['source' => 'required|in:user,role', 'search' => 'nullable|string|max:100']);
-        return response()->json(app(\App\Authorization\ClearanceChanges::class)->candidates($this->actor(), $business, $data['source'] === 'role', $data['search'] ?? ''))->header('Cache-Control', 'no-store');
+
+        return response()->json(app(ClearanceChanges::class)->candidates($this->actor(), $business, $data['source'] === 'role', $data['search'] ?? ''))->header('Cache-Control', 'no-store');
     }
 
     public function clearanceGrants(Request $request, string $business): JsonResponse
     {
         $data = $request->validate(['source' => 'required|in:user,role']);
-        return response()->json(app(\App\Authorization\ClearanceAdministration::class)->grants($this->actor(), $business, $data['source'] === 'role'))->header('Cache-Control', 'no-store');
+
+        return response()->json(app(ClearanceAdministration::class)->grants($this->actor(), $business, $data['source'] === 'role'))->header('Cache-Control', 'no-store');
     }
 
     public function requestClearance(Request $request, string $business): JsonResponse
     {
         $data = $request->validate(['user_id' => 'required|uuid', 'reason' => 'required|string|max:1000', 'reviewers' => 'missing', 'independent_reviewers' => 'missing']);
 
-        $result = app(\App\Authorization\ClearanceChanges::class)->request($this->actor(), $business, $data['user_id'], $data['reason']);
+        $result = app(ClearanceChanges::class)->request($this->actor(), $business, $data['user_id'], $data['reason']);
+
         return response()->json($result, ($result['status'] ?? null) === 'pending' ? 202 : 200);
     }
 
@@ -256,7 +279,8 @@ final class EntityRoleController
     {
         $data = $request->validate(['role_id' => 'required|uuid', 'reason' => 'required|string|max:1000', 'reviewers' => 'missing', 'independent_reviewers' => 'missing']);
 
-        $result = app(\App\Authorization\ClearanceChanges::class)->requestRole($this->actor(), $business, $data['role_id'], $data['reason']);
+        $result = app(ClearanceChanges::class)->requestRole($this->actor(), $business, $data['role_id'], $data['reason']);
+
         return response()->json($result, ($result['status'] ?? null) === 'pending' ? 202 : 200);
     }
 
@@ -269,7 +293,7 @@ final class EntityRoleController
     {
         $data = $request->validate(['decision' => 'required|in:approve,reject']);
 
-        return response()->json(app(\App\Authorization\ClearanceChanges::class)->decide($this->actor(), $business, $change, $data['decision'], true));
+        return response()->json(app(ClearanceChanges::class)->decide($this->actor(), $business, $change, $data['decision'], true));
     }
 
     public function clearanceApprovals(string $business): JsonResponse
@@ -279,8 +303,9 @@ final class EntityRoleController
 
     private function clearanceInbox(string $business, bool $role): JsonResponse
     {
-        $rows = app(\App\Authorization\ClearanceChanges::class)->pending($this->actor(), $business, $role);
+        $rows = app(ClearanceChanges::class)->pending($this->actor(), $business, $role);
         $fields = array_flip(['id', 'target_label', 'requester_code', 'beneficiary_codes', 'reason', 'stage', 'stage_count', 'expires_at', 'can_decide']);
+
         return response()->json(['data' => array_map(fn (array $row): array => array_intersect_key($row, $fields), $rows)])->header('Cache-Control', 'no-store');
     }
 
@@ -288,26 +313,27 @@ final class EntityRoleController
     {
         $data = $request->validate(['decision' => 'required|in:approve,reject']);
 
-        return response()->json(app(\App\Authorization\ClearanceChanges::class)->decide($this->actor(), $business, $change, $data['decision']));
+        return response()->json(app(ClearanceChanges::class)->decide($this->actor(), $business, $change, $data['decision']));
     }
 
     public function revokeClearance(Request $request, string $business, string $source, string $grant): JsonResponse
     {
         $data = $request->validate(['reason' => 'required|string|max:1000']);
-        app(\App\Authorization\ClearanceAdministration::class)->revoke($this->actor(), $business, $source, $grant, $data['reason']);
+        app(ClearanceAdministration::class)->revoke($this->actor(), $business, $source, $grant, $data['reason']);
 
         return response()->json(['revoked' => true]);
     }
 
     public function restrictionApprovals(string $business): JsonResponse
     {
-        return response()->json(['data' => app(\App\Authorization\RestrictionChanges::class)->pending($this->actor(), $business)])->header('Cache-Control', 'no-store');
+        return response()->json(['data' => app(RestrictionChanges::class)->pending($this->actor(), $business)])->header('Cache-Control', 'no-store');
     }
 
     public function restrictionDecision(Request $request, string $business, string $change): JsonResponse
     {
         $data = $request->validate(['decision' => 'required|in:approve,reject']);
-        return response()->json(app(\App\Authorization\RestrictionChanges::class)->decide($this->actor(), $business, $change, $data['decision']));
+
+        return response()->json(app(RestrictionChanges::class)->decide($this->actor(), $business, $change, $data['decision']));
     }
 
     public function approvals(string $business): JsonResponse
