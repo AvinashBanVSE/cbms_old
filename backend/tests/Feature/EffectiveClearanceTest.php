@@ -4,12 +4,19 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Approval\ApprovalPolicySources;
+use App\Authorization\ClearanceAdministration;
+use App\Authorization\ClearanceChanges;
 use App\Authorization\DataClassification;
 use App\Authorization\EffectiveClearance;
 use App\Authorization\EffectiveGrants;
+use App\Authorization\EntityRoleAccess;
+use App\Authorization\EntityRoles;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 final class EffectiveClearanceTest extends TestCase
@@ -119,15 +126,16 @@ final class EffectiveClearanceTest extends TestCase
         DB::table('customer_accounts')->where('user_id', $this->userId)->update(['state' => 'Suspended']);
         $this->assertNull(EffectiveClearance::resolve($this->userId, $this->organization));
     }
+
     public function test_clearance_revocation_requires_dedicated_authority_and_records_audit(): void
     {
         $this->direct($this->organization);
         $grant = DB::table('user_clearance_grants')->where('user_id', $this->userId)->value('id');
-        $service = app(\App\Authorization\ClearanceAdministration::class);
+        $service = app(ClearanceAdministration::class);
         try {
             $service->revoke($this->userId, $this->organization, 'user', $grant, 'Remove elevation');
             $this->fail('Missing dedicated authority must deny revocation.');
-        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+        } catch (HttpException $exception) {
             $this->assertSame(403, $exception->getStatusCode());
         }
         $this->assertSame(DataClassification::Sensitive, EffectiveClearance::resolve($this->userId, $this->organization));
@@ -146,17 +154,18 @@ final class EffectiveClearanceTest extends TestCase
         foreach ([$this->organization, $this->shop] as $business) {
             DB::table('customer_permissions')->insert(['user_id' => $this->userId, 'business_id' => $business, 'action' => 'data_clearance.manage']);
         }
-        $service = app(\App\Authorization\ClearanceAdministration::class);
+        $service = app(ClearanceAdministration::class);
         try {
             $service->revoke($this->userId, $this->shop, 'role', $grant, 'Wrong entity');
             $this->fail('Foreign grant must not be revoked.');
-        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+        } catch (HttpException $exception) {
             $this->assertSame(404, $exception->getStatusCode());
         }
         $this->assertSame(DataClassification::Sensitive, EffectiveClearance::resolve($this->userId, $this->organization));
         $this->assertTrue($service->revoke($this->userId, $this->organization, 'role', $grant, 'Remove role elevation'));
         $this->assertSame(DataClassification::Normal, EffectiveClearance::resolve($this->userId, $this->organization));
     }
+
     private function clearanceOperator(string $code, bool $reviewer = false): string
     {
         $id = (string) Str::uuid7();
@@ -164,7 +173,7 @@ final class EffectiveClearanceTest extends TestCase
         DB::table('customer_accounts')->insert(['user_id' => $id, 'tenant_id' => $this->tenantId, 'state' => 'Active']);
         DB::table('customer_business_associations')->insert(['user_id' => $id, 'business_id' => $this->organization, 'active' => true]);
         DB::table('customer_business_scopes')->insert(['user_id' => $id, 'business_id' => $this->organization]);
-        foreach ($reviewer ? ['data_clearance.manage', ...array_values(\App\Authorization\EntityRoleAccess::CLEARANCE_REVIEW_PERMISSIONS), \App\Authorization\EntityRoleAccess::ROLE_REVIEW_PERMISSIONS[\App\Approval\ApprovalPolicySources::ASSIGN]] : ['data_clearance.manage'] as $action) {
+        foreach ($reviewer ? ['data_clearance.manage', ...array_values(EntityRoleAccess::CLEARANCE_REVIEW_PERMISSIONS), EntityRoleAccess::ROLE_REVIEW_PERMISSIONS[ApprovalPolicySources::ASSIGN]] : ['data_clearance.manage'] as $action) {
             DB::table('customer_permissions')->insert(['user_id' => $id, 'business_id' => $this->organization, 'action' => $action]);
         }
 
@@ -185,8 +194,8 @@ final class EffectiveClearanceTest extends TestCase
         $role = $this->ordinaryClearanceRole();
         $foreignRole = (string) Str::uuid7();
         DB::table('organization_business_roles')->insert(['id' => $foreignRole, 'business_id' => $this->shop, 'name' => 'Foreign role']);
-        $service = app(\App\Authorization\ClearanceChanges::class);
-        $admin = app(\App\Authorization\ClearanceAdministration::class);
+        $service = app(ClearanceChanges::class);
+        $admin = app(ClearanceAdministration::class);
         $this->assertSame([$this->organization], $service->businesses($manager, false, '')->getCollection()->pluck('id')->all());
         $this->assertTrue($service->businesses($manager, false, '')->getCollection()->first()['can_execute']);
         $this->assertFalse($service->businesses($reviewer, false, '')->getCollection()->first()['can_execute']);
@@ -203,7 +212,7 @@ final class EffectiveClearanceTest extends TestCase
             try {
                 $attempt();
                 $this->fail('Discovery must not expose unauthorized management data.');
-            } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+            } catch (HttpException $exception) {
                 $this->assertSame(403, $exception->getStatusCode());
             }
         }
@@ -236,7 +245,7 @@ final class EffectiveClearanceTest extends TestCase
         $this->clearancePolicy([$requester], 1, 'assign');
         $this->clearancePolicy([$userReviewer]);
         $this->clearancePolicy([$roleReviewer], 1, 'role_clearance');
-        $service = app(\App\Authorization\ClearanceChanges::class);
+        $service = app(ClearanceChanges::class);
         $role = $this->ordinaryClearanceRole();
         $request = $service->request($requester, $this->organization, $this->userId, 'User elevation');
         $roleRequest = $service->requestRole($requester, $this->organization, $role, 'Role elevation');
@@ -253,7 +262,7 @@ final class EffectiveClearanceTest extends TestCase
             try {
                 $attempt();
                 $this->fail('Review authority must not cross operations or grant execution authority.');
-            } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+            } catch (HttpException $exception) {
                 $this->assertSame(403, $exception->getStatusCode());
             }
         }
@@ -272,13 +281,13 @@ final class EffectiveClearanceTest extends TestCase
         $reviewer = $this->clearanceOperator('CL0002', true);
         DB::table('customer_permissions')->where(['user_id' => $reviewer, 'action' => 'data_clearance.manage'])->delete();
         $this->clearancePolicy([$reviewer]);
-        $service = app(\App\Authorization\ClearanceChanges::class);
+        $service = app(ClearanceChanges::class);
         $request = $service->request($requester, $this->organization, $this->userId, 'Independent review');
         DB::table('permission_definitions')->where('code', 'data_clearance.review_user')->update(['active' => false]);
         try {
             $service->decide($reviewer, $this->organization, $request['id'], 'approve');
             $this->fail('Inactive review permission must not authorize a decision.');
-        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+        } catch (HttpException $exception) {
             $this->assertSame(403, $exception->getStatusCode());
         }
         $this->assertDatabaseCount('user_clearance_grants', 0);
@@ -288,7 +297,7 @@ final class EffectiveClearanceTest extends TestCase
     {
         $requester = $this->clearanceOperator('CL0001');
         $this->clearancePolicy([$requester], 1, 'assign');
-        $service = app(\App\Authorization\ClearanceChanges::class);
+        $service = app(ClearanceChanges::class);
         $this->assertSame('executed', $service->request($requester, $this->organization, $this->userId, 'No user-clearance policy')['status']);
         $this->assertDatabaseCount('authorization_clearance_changes', 0);
     }
@@ -299,7 +308,7 @@ final class EffectiveClearanceTest extends TestCase
         $first = $this->clearanceOperator('CL0002', true);
         $second = $this->clearanceOperator('CL0003', true);
         $this->clearancePolicy([$first, $second], 2);
-        $service = app(\App\Authorization\ClearanceChanges::class);
+        $service = app(ClearanceChanges::class);
         $request = $service->request($requester, $this->organization, $this->userId, 'Review required');
         $this->assertSame('pending', $request['status']);
         $this->assertSame(DataClassification::Normal, EffectiveClearance::resolve($this->userId, $this->organization));
@@ -308,7 +317,7 @@ final class EffectiveClearanceTest extends TestCase
         $this->assertSame('approved', $service->decide($second, $this->organization, $request['id'], 'approve')['status']);
         $this->assertSame(DataClassification::Sensitive, EffectiveClearance::resolve($this->userId, $this->organization));
         $this->assertDatabaseCount('user_clearance_grants', 1);
-        $this->expectException(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+        $this->expectException(HttpException::class);
         $service->decide($second, $this->organization, $request['id'], 'approve');
     }
 
@@ -318,7 +327,7 @@ final class EffectiveClearanceTest extends TestCase
         $first = $this->clearanceOperator('CL0002', true);
         $second = $this->clearanceOperator('CL0003', true);
         $this->clearancePolicy([$first, $second], 2);
-        $service = app(\App\Authorization\ClearanceChanges::class);
+        $service = app(ClearanceChanges::class);
         $request = $service->request($requester, $this->organization, $this->userId, 'Two reviewers required');
         $row = DB::table('authorization_clearance_changes')->where('id', $request['id']);
         $stages = json_decode($row->value('stages'), true, flags: JSON_THROW_ON_ERROR);
@@ -333,7 +342,7 @@ final class EffectiveClearanceTest extends TestCase
         $requester = $this->clearanceOperator('CL0001');
         $reviewer = $this->clearanceOperator('CL0002', true);
         $this->clearancePolicy([$reviewer]);
-        $service = app(\App\Authorization\ClearanceChanges::class);
+        $service = app(ClearanceChanges::class);
         $request = $service->request($requester, $this->organization, $this->userId, 'Review required');
         DB::table('customer_accounts')->where('user_id', $this->userId)->increment('session_version');
         $this->assertSame('invalidated', $service->decide($reviewer, $this->organization, $request['id'], 'approve')['status']);
@@ -343,7 +352,7 @@ final class EffectiveClearanceTest extends TestCase
     public function test_authorized_clearance_request_executes_without_configured_policy(): void
     {
         $requester = $this->clearanceOperator('CL0001');
-        $result = app(\App\Authorization\ClearanceChanges::class)->request($requester, $this->organization, $this->userId, 'No policy');
+        $result = app(ClearanceChanges::class)->request($requester, $this->organization, $this->userId, 'No policy');
         $this->assertSame(['status' => 'executed'], $result);
         $this->assertDatabaseCount('user_clearance_grants', 1);
         $this->assertDatabaseCount('authorization_clearance_changes', 0);
@@ -355,7 +364,7 @@ final class EffectiveClearanceTest extends TestCase
         $requester = $this->clearanceOperator('CL0001');
         $reviewer = $this->clearanceOperator('CL0002', true);
         $this->clearancePolicy([$reviewer]);
-        $service = app(\App\Authorization\ClearanceChanges::class);
+        $service = app(ClearanceChanges::class);
         $request = $service->request($requester, $this->organization, $this->userId, 'Review required');
         DB::table('customer_business_scopes')->where('user_id', $this->userId)->delete();
         $this->assertSame('invalidated', $service->decide($reviewer, $this->organization, $request['id'], 'approve')['status']);
@@ -367,12 +376,12 @@ final class EffectiveClearanceTest extends TestCase
         $requester = $this->clearanceOperator('CL0001', true);
         $reviewer = $this->clearanceOperator('CL0002', true);
         $this->clearancePolicy([$requester, $reviewer]);
-        $service = app(\App\Authorization\ClearanceChanges::class);
+        $service = app(ClearanceChanges::class);
         $request = $service->request($requester, $this->organization, $this->userId, 'Review required');
         try {
             $service->decide($requester, $this->organization, $request['id'], 'approve');
             $this->fail('Self approval must be denied.');
-        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+        } catch (HttpException $exception) {
             $this->assertSame(403, $exception->getStatusCode());
         }
         $this->assertSame('rejected', $service->decide($reviewer, $this->organization, $request['id'], 'reject')['status']);
@@ -393,12 +402,12 @@ final class EffectiveClearanceTest extends TestCase
         $requester = $this->clearanceOperator('CL0001');
         $reviewer = $this->clearanceOperator('CL0002', true);
         DB::table('customer_permissions')->insert(['user_id' => $requester, 'business_id' => $this->organization, 'action' => 'entity_roles.manage']);
-        $service = app(\App\Authorization\EntityRoles::class);
+        $service = app(EntityRoles::class);
         DB::table('customer_permissions')->where(['user_id' => $requester, 'action' => 'data_clearance.manage'])->delete();
         try {
             $service->assign($requester, $this->organization, $role, $this->userId, 1);
             $this->fail('Role management alone must not confer Sensitive clearance.');
-        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+        } catch (HttpException $exception) {
             $this->assertSame(403, $exception->getStatusCode());
         }
         DB::table('customer_permissions')->insert(['user_id' => $requester, 'business_id' => $this->organization, 'action' => 'data_clearance.manage']);
@@ -406,7 +415,7 @@ final class EffectiveClearanceTest extends TestCase
         try {
             $service->assign($requester, $this->organization, $role, $this->userId, 1);
             $this->fail('A caller-supplied reviewer cannot replace a configured Sensitive assignment policy.');
-        } catch (\Illuminate\Validation\ValidationException $exception) {
+        } catch (ValidationException $exception) {
             $this->assertArrayHasKey('approval', $exception->errors());
         }
         $this->assertDatabaseCount('organization_role_assignments', 0);
@@ -422,7 +431,7 @@ final class EffectiveClearanceTest extends TestCase
         $second = $this->clearanceOperator('CL0003', true);
         DB::table('customer_permissions')->insert(['user_id' => $requester, 'business_id' => $this->organization, 'action' => 'entity_roles.manage']);
         $this->clearancePolicy([$first, $second], 2, 'assign');
-        $service = app(\App\Authorization\EntityRoles::class);
+        $service = app(EntityRoles::class);
         $change = $service->assign($requester, $this->organization, $role, $this->userId, 1);
         $this->assertSame('pending', $change['status']);
         $this->assertSame(DataClassification::Normal, EffectiveClearance::resolve($this->userId, $this->organization));
@@ -440,7 +449,7 @@ final class EffectiveClearanceTest extends TestCase
         $reviewer = $this->clearanceOperator('CL0002', true);
         DB::table('customer_permissions')->insert(['user_id' => $requester, 'business_id' => $this->organization, 'action' => 'entity_roles.manage']);
         $this->clearancePolicy([$reviewer], 1, 'assign');
-        $service = app(\App\Authorization\EntityRoles::class);
+        $service = app(EntityRoles::class);
         $change = $service->assign($requester, $this->organization, $role, $this->userId, 1);
         DB::table('role_clearance_grants')->where('role_id', $role)->update(['reason' => 'Different reviewed grant']);
         $this->assertSame('invalidated', $service->decide($reviewer, $this->organization, $change['id'], 'approve')['status']);
@@ -458,11 +467,11 @@ final class EffectiveClearanceTest extends TestCase
         $role = $this->role($this->shop);
         DB::table('organization_role_assignments')->where('role_id', $role)->delete();
         DB::table('organization_role_permissions')->insert(['role_id' => $role, 'action' => 'mapping.confirm']);
-        $workflow = app(\App\Authorization\EntityRoles::class);
+        $workflow = app(EntityRoles::class);
         try {
             $workflow->assign($actor, $this->shop, $role, $this->userId, 1);
             $this->fail('Role assignment must not elevate clearance without authority.');
-        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+        } catch (HttpException $exception) {
             $this->assertSame(403, $exception->getStatusCode());
         }
         $this->assertDatabaseCount('entity_role_changes', 0);
@@ -485,7 +494,7 @@ final class EffectiveClearanceTest extends TestCase
         $first = $this->clearanceOperator('CL0002', true);
         $second = $this->clearanceOperator('CL0003', true);
         $this->clearancePolicy([$first, $second], 2, 'role_clearance');
-        $service = app(\App\Authorization\ClearanceChanges::class);
+        $service = app(ClearanceChanges::class);
         $request = $service->requestRole($requester, $this->organization, $role, 'Role elevation');
         $this->assertSame('pending', $request['status']);
         $this->assertSame([$this->userId], $service->pending($first, $this->organization, true)[0]['beneficiaries']);
@@ -495,7 +504,7 @@ final class EffectiveClearanceTest extends TestCase
         $this->assertSame(DataClassification::Sensitive, EffectiveClearance::resolve($this->userId, $this->organization));
         $this->assertDatabaseCount('role_clearance_grants', 1);
         $this->assertDatabaseCount('user_clearance_grants', 0);
-        $this->expectException(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+        $this->expectException(HttpException::class);
         $service->decide($second, $this->organization, $request['id'], 'approve', true);
     }
 
@@ -506,7 +515,7 @@ final class EffectiveClearanceTest extends TestCase
         $reviewer = $this->clearanceOperator('CL0002', true);
         $member = $this->clearanceOperator('CL0003');
         $this->clearancePolicy([$reviewer], 1, 'role_clearance');
-        $service = app(\App\Authorization\ClearanceChanges::class);
+        $service = app(ClearanceChanges::class);
         $request = $service->requestRole($requester, $this->organization, $role, 'Role elevation');
         DB::table('organization_role_assignments')->insert(['role_id' => $role, 'user_id' => $member]);
         $this->assertSame('invalidated', $service->decide($reviewer, $this->organization, $request['id'], 'approve', true)['status']);
@@ -520,12 +529,12 @@ final class EffectiveClearanceTest extends TestCase
         $reviewer = $this->clearanceOperator('CL0002', true);
         DB::table('organization_role_assignments')->insert(['role_id' => $role, 'user_id' => $requester]);
         $this->clearancePolicy([$requester, $reviewer], 1, 'role_clearance');
-        $service = app(\App\Authorization\ClearanceChanges::class);
+        $service = app(ClearanceChanges::class);
         foreach ([$this->organization, $this->shop] as $business) {
             try {
                 $service->requestRole($requester, $business, $role, 'Self or foreign elevation');
                 $this->fail('The request must be denied.');
-            } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+            } catch (HttpException $exception) {
                 $this->assertSame(403, $exception->getStatusCode());
             }
         }
@@ -534,14 +543,14 @@ final class EffectiveClearanceTest extends TestCase
         try {
             $service->requestRole($requester, $this->organization, $role, 'Beneficiary reviewer');
             $this->fail('A beneficiary cannot be the sole independent reviewer.');
-        } catch (\Illuminate\Validation\ValidationException $exception) {
+        } catch (ValidationException $exception) {
             $this->assertArrayHasKey('approval', $exception->errors());
         }
         DB::table('organization_business_roles')->where('id', $role)->update(['archived' => true]);
         try {
             $service->requestRole($requester, $this->organization, $role, 'Archived elevation');
             $this->fail('Archived role cannot be elevated.');
-        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+        } catch (HttpException $exception) {
             $this->assertSame(422, $exception->getStatusCode());
         }
         $this->assertDatabaseCount('role_clearance_grants', 0);
@@ -554,7 +563,7 @@ final class EffectiveClearanceTest extends TestCase
         $requester = $this->clearanceOperator('CL0001');
         $reviewer = $this->clearanceOperator('CL0002', true);
         $this->clearancePolicy([$reviewer], 1, 'role_clearance');
-        $service = app(\App\Authorization\ClearanceChanges::class);
+        $service = app(ClearanceChanges::class);
         $request = $service->requestRole($requester, $this->organization, $role, 'Role elevation');
         DB::table('customer_business_scopes')->where('user_id', $this->userId)->delete();
         $this->assertSame('invalidated', $service->decide($reviewer, $this->organization, $request['id'], 'approve', true)['status']);
@@ -566,7 +575,7 @@ final class EffectiveClearanceTest extends TestCase
     {
         $requester = $this->clearanceOperator('CL0001');
         $this->clearancePolicy([$this->clearanceOperator('CL0002', true)]);
-        $service = app(\App\Authorization\ClearanceChanges::class);
+        $service = app(ClearanceChanges::class);
 
         $stale = $service->request($requester, $this->organization, $this->userId, 'Stale elevation');
         $this->assertSame('pending', $stale['status']);

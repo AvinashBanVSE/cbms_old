@@ -6,8 +6,11 @@ namespace Tests\Feature;
 
 use App\Approval\ApprovalPolicySources;
 use App\Authorization\DenyExceptions;
+use App\Authorization\EffectiveGrants;
 use App\Authorization\EntityRoleAccess;
+use App\Authorization\RecordTargets;
 use App\Authorization\RestrictionChanges;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -182,12 +185,12 @@ final class DenyExceptionsTest extends TestCase
         $request = $this->requestException($target);
         $this->assertSame('pending', $request['status']);
         // Review-only authority does not permit writing a restriction change.
-        $this->actingAs(\App\Models\User::findOrFail($this->reviewer->id))->postJson('/api/v1/entities/'.$this->shop.'/roles/denies/exceptions', [
+        $this->actingAs(User::findOrFail($this->reviewer->id))->postJson('/api/v1/entities/'.$this->shop.'/roles/denies/exceptions', [
             'user_id' => $this->user->id, 'action' => 'mapping.history.view', 'scope' => DenyExceptions::RECORD,
             'target_id' => $target, 'reason' => 'Reviewer is not a writer', 'expected_version' => 0,
         ])->assertForbidden();
         DB::table('permission_definitions')->where('code', $right)->update(['active' => false]);
-        $this->actingAs(\App\Models\User::findOrFail($this->reviewer->id))->postJson('/api/v1/entities/'.$this->shop.'/roles/restrictions/approvals/'.$request['id'].'/decision', ['decision' => 'approve'])->assertForbidden();
+        $this->actingAs(User::findOrFail($this->reviewer->id))->postJson('/api/v1/entities/'.$this->shop.'/roles/restrictions/approvals/'.$request['id'].'/decision', ['decision' => 'approve'])->assertForbidden();
         $this->assertDatabaseCount('entity_deny_exceptions', 0);
     }
 
@@ -294,6 +297,7 @@ final class DenyExceptionsTest extends TestCase
             'reason' => 'second', 'expected_version' => 0,
         ]);
     }
+
     private function requestException(string $target, int $version = 0): array
     {
         return $this->exceptions->save($this->manager->id, $this->shop, $this->user->id, [
@@ -415,7 +419,7 @@ final class DenyExceptionsTest extends TestCase
         $target = $this->mappingRecord($this->shop);
         $other = $this->mappingRecord($this->shop);
         $request = $this->requestException($target);
-        $this->actingAs(\App\Models\User::findOrFail($this->user->id));
+        $this->actingAs(User::findOrFail($this->user->id));
         $path = "/api/v1/businesses/{$this->shop}/mappings/{$target}/history";
         $this->getJson($path)->assertForbidden();
         $this->assertSame('approved', app(RestrictionChanges::class)
@@ -424,7 +428,7 @@ final class DenyExceptionsTest extends TestCase
         $this->getJson("/api/v1/businesses/{$this->shop}/mappings/{$other}/history")->assertForbidden();
         DB::table('distributor_shop_mappings')->where('id', $target)->delete();
         $this->getJson($path)->assertForbidden();
-        $this->assertFalse(\App\Authorization\EffectiveGrants::for($this->user->id, $this->shop, $target)->exists());
+        $this->assertFalse(EffectiveGrants::for($this->user->id, $this->shop, $target)->exists());
     }
 
     public function test_create_action_cannot_be_waived_by_existing_mapping_record(): void
@@ -465,10 +469,10 @@ final class DenyExceptionsTest extends TestCase
     {
         $target = $this->mappingRecord($this->shop);
         $distributor = DB::table('distributor_shop_mappings')->where('id', $target)->value('distributor_id');
-        foreach (\App\Authorization\RecordTargets::MAPPING_ACTIONS as $action) {
-            $this->assertTrue(\App\Authorization\RecordTargets::exists($this->shop, $action, $target));
-            $this->assertTrue(\App\Authorization\RecordTargets::exists($distributor, $action, $target));
-            $this->assertFalse(\App\Authorization\RecordTargets::exists($this->organization, $action, $target));
+        foreach (RecordTargets::MAPPING_ACTIONS as $action) {
+            $this->assertTrue(RecordTargets::exists($this->shop, $action, $target));
+            $this->assertTrue(RecordTargets::exists($distributor, $action, $target));
+            $this->assertFalse(RecordTargets::exists($this->organization, $action, $target));
         }
     }
 
@@ -545,5 +549,4 @@ final class DenyExceptionsTest extends TestCase
         $this->expectException(HttpException::class);
         $this->selectedRequest([$this->mappingRecord($this->shop), $this->mappingRecord($foreign)]);
     }
-
 }
