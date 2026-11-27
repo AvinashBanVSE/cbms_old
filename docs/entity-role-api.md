@@ -50,6 +50,7 @@ These routes reuse the existing authenticated entity-role prefix and restriction
 
 | Method / suffix | Contract |
 |---|---|
+| GET /denies/candidates | Paginated eligible Direct Deny beneficiary codes in the exact account context, under `entity_roles.manage`; the restriction-scoped discovery used by the deny-create form (independent of `data_clearance.manage`) |
 | GET /denies/exceptions | Paginated entity exception rows, manager only |
 | POST /denies/exceptions | user_id, action, scope=record with target_id OR scope=selector, selector=selected with target_ids (1–100 unique existing mapping UUIDs), reason, expected_version (0 for new), optional expires_at → 200 executed or 202 pending request ID |
 | DELETE /denies/exceptions/{exception} | reason → immediate versioned revocation |
