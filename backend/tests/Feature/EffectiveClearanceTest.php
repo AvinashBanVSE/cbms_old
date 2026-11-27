@@ -560,4 +560,23 @@ final class EffectiveClearanceTest extends TestCase
         $this->assertSame('invalidated', $service->decide($reviewer, $this->organization, $request['id'], 'approve', true)['status']);
         $this->assertDatabaseCount('role_clearance_grants', 0);
     }
+
+    /** A pending clearance request past its own expires_at must be swept to expired when a new one is requested, not block it with 409. */
+    public function test_a_new_clearance_request_sweeps_an_expired_pending_request_instead_of_conflicting(): void
+    {
+        $requester = $this->clearanceOperator('CL0001');
+        $this->clearancePolicy([$this->clearanceOperator('CL0002', true)]);
+        $service = app(\App\Authorization\ClearanceChanges::class);
+
+        $stale = $service->request($requester, $this->organization, $this->userId, 'Stale elevation');
+        $this->assertSame('pending', $stale['status']);
+        DB::table('authorization_clearance_changes')->where('id', $stale['id'])->update(['expires_at' => now()->subMinute()]);
+
+        $fresh = $service->request($requester, $this->organization, $this->userId, 'Fresh elevation');
+
+        $this->assertSame('pending', $fresh['status'], 'a fresh clearance request must not be blocked by a stale expired one');
+        $this->assertNotSame($stale['id'], $fresh['id']);
+        $this->assertDatabaseHas('authorization_clearance_changes', ['id' => $stale['id'], 'status' => 'expired']);
+        $this->assertDatabaseHas('authorization_clearance_changes', ['id' => $fresh['id'], 'status' => 'pending']);
+    }
 }
