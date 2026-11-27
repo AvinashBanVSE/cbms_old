@@ -49,7 +49,7 @@ export function EntityPicker({ value, onChange, disabled = false, discoveryPath 
     <select className='w-full rounded-md border bg-background p-2' aria-label='Business entity' disabled={disabled || loading} value={data?.data.some(e => e.id === value?.id) ? value?.id : ''} onChange={e => onChange(data?.data.find(item => item.id === e.target.value) ?? null)}><option value=''>Choose business</option>{data?.data.map(e => <option key={e.id} value={e.id}>{e.professional_name} · {e.kind}</option>)}</select>
     <Pager page={page} setPage={setPage} data={data} /></div>
 }
-export function splitCodes(input: string): string[] { return [...new Set(input.toUpperCase().split(/[\s,]+/).filter(Boolean))] }
+export { splitCodes } from './client-contract'
 
 export function ReviewerCandidatePicker({ searchPath, value, onChange, disabled, roles = false }: { searchPath: (search: string, page: number) => string; value: string; onChange: (value: string) => void; disabled: boolean; roles?: boolean }) {
   const [open, setOpen] = useState(false)
