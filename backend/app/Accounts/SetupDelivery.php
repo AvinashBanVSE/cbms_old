@@ -58,7 +58,7 @@ final class SetupDelivery
         ));
     }
 
-    /** Recipient handles keyed by channel; only present, well-formed values are offered. */
+    /** Recipient handles keyed by channel; only present, well-formed and verified values are offered. */
     private static function handles(object $account): array
     {
         $handles = [];
@@ -66,9 +66,12 @@ final class SetupDelivery
             $handles[OutboundMessage::CHANNEL_EMAIL] = $account->email;
         }
         $mobile = $account->mobile_number ?? null;
-        if (is_string($mobile) && preg_match('/^\d{10}$/', $mobile) === 1) {
-            // CBM is India-only (Master Decisions 6B.2): a stored 10-digit national
-            // number is presented to transports as a verified +91 E.164 handle.
+        // A well-formed Indian 10-digit number (and its E.164 normalization) is contact
+        // data, NOT verified ownership (Master Decisions 320, 342, 3398). SMS/WhatsApp are
+        // only eligible when the account carries an authoritative verified-mobile instant.
+        // Fail closed: no verification state, no channel eligibility.
+        if (is_string($mobile) && preg_match('/^\d{10}$/', $mobile) === 1
+            && $account->mobile_verified_at !== null) {
             $e164 = '+91'.$mobile;
             $handles[OutboundMessage::CHANNEL_SMS] = $e164;
             $handles[OutboundMessage::CHANNEL_WHATSAPP] = $e164;
@@ -88,7 +91,7 @@ final class SetupDelivery
             ->where('account.'.$column, $scope)->where('users.code', $code)
             ->where(fn (Builder $eligible) => AccountRecovery::eligibleSetup($eligible, $provider));
 
-        return $query->first(['users.email', 'users.mobile_number', 'setup.temporary_hash', 'setup.temporary_expires_at', 'setup.otp_hash', 'setup.otp_expires_at']);
+        return $query->first(['users.email', 'users.mobile_number', 'users.mobile_verified_at', 'setup.temporary_hash', 'setup.temporary_expires_at', 'setup.otp_hash', 'setup.otp_expires_at']);
     }
 
     private static function matches(?string $proof, ?string $hash, ?string $expiresAt): bool

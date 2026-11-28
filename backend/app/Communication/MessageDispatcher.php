@@ -54,6 +54,10 @@ final class MessageDispatcher
     /**
      * Resolve the first available channel for a purpose from a recipient's handles.
      *
+     * Channels are considered in the configured `communication.channels` order,
+     * which is the only authorized priority; there is no separately approved
+     * per-purpose channel ranking, so none is invented here.
+     *
      * @param  array<string, string>  $identifiers  Handles keyed by channel.
      */
     public static function resolveChannel(string $purpose, array $identifiers): ?string
@@ -78,11 +82,26 @@ final class MessageDispatcher
         };
     }
 
+    /** The configured transport for a channel, or null when none is bound. */
+    private static function transportFor(string $channel): ?ChannelTransport
+    {
+        $class = Config::get('communication.transports.'.$channel);
+        if (! is_string($class) || $class === '' || ! class_exists($class) || ! is_a($class, ChannelTransport::class, true)) {
+            return null;
+        }
+
+        return app($class);
+    }
+
     /**
      * Dispatch one message through its channel's transport.
      *
-     * Enforces no-URL/link before dispatch and returns false when the channel is
-     * unavailable or the transport fails — it never reports unverified success.
+     * Enforces no-URL/link before dispatch, then carries the message through the
+     * channel's transport. Transient failures are retried within a bounded
+     * attempt budget; an `ambiguous` result is never replayed because the
+     * provider's acceptance state is unknown. Returns false when the channel is
+     * unavailable, the handle is invalid, or every attempt fails — it never
+     * reports unverified success.
      */
     public static function dispatch(OutboundMessage $message): bool
     {
@@ -96,14 +115,27 @@ final class MessageDispatcher
         if ($recipient === null || ! self::validHandle($message->channel, $recipient)) {
             return false;
         }
+        $transport = self::transportFor($message->channel);
+        if ($transport === null) {
+            // No transport bound for this channel: it is not connected, so it
+            // fails closed rather than silently claiming success.
+            return false;
+        }
 
-        return match ($message->channel) {
-            OutboundMessage::CHANNEL_EMAIL => ApprovedEmail::send($recipient, $message->subject, $message->body),
-            // SMS/WhatsApp transports are provider-connected integrations; without an
-            // authorized provider they stay unavailable and fail closed.
-            OutboundMessage::CHANNEL_SMS, OutboundMessage::CHANNEL_WHATSAPP => false,
-            default => false,
-        };
+        $attempts = max(1, (int) Config::get('communication.max_attempts', 1));
+        for ($attempt = 1; $attempt <= $attempts; $attempt++) {
+            $outcome = $transport->send($message, $recipient);
+            if ($outcome === DeliveryOutcome::Sent) {
+                return true;
+            }
+            // An ambiguous send may already have reached the recipient: replaying
+            // it could deliver a duplicate, so it is abandoned, never retried.
+            if ($outcome->ambiguous() || ! $outcome->retriable()) {
+                return false;
+            }
+        }
+
+        return false;
     }
 
     /** Master Decisions 3.15.6 / 4.11: never transmit a URL, link or link action. */

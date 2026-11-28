@@ -85,6 +85,33 @@ final class LoginIdentifiersTest extends TestCase
         $this->login('BB1234', '9876543210');
     }
 
+    public function test_changing_the_mobile_number_revokes_its_verified_ownership(): void
+    {
+        // A verified mobile instant must not survive a number change: the new number is
+        // unverified contact data until an authorized verification flow confirms it.
+        $id = $this->user('EE1234', 'owner@example.test');
+        DB::table('users')->where('id', $id)->update([
+            'mobile_number' => '9876543210',
+            'mobile_verified_at' => now(),
+            'mobile_login_enabled' => true,
+        ]);
+        $this->actingAs(User::findOrFail($id));
+
+        $this->putJson('/api/v1/me/login-identifiers', [
+            'password' => self::PASSWORD,
+            'mobile_number' => '9123456780',
+        ])->assertOk()->assertJsonPath('mobile_number', '9123456780');
+
+        $this->assertNull(DB::table('users')->where('id', $id)->value('mobile_verified_at'));
+
+        // Setting the same number again must not silently re-verify it either.
+        $this->putJson('/api/v1/me/login-identifiers', [
+            'password' => self::PASSWORD,
+            'mobile_number' => '9123456780',
+        ])->assertOk();
+        $this->assertNull(DB::table('users')->where('id', $id)->value('mobile_verified_at'));
+    }
+
     public function test_disabled_aliases_do_not_authenticate_even_when_stored(): void
     {
         $id = $this->user('CC1234', 'owner@example.test');

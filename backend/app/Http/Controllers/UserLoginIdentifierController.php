@@ -20,6 +20,12 @@ final class UserLoginIdentifierController
         'username_login_enabled', 'mobile_login_enabled',
     ];
 
+    /** Columns, plus the derived verified-mobile instant when the number changes. */
+    private const SELECT = [
+        'id', 'username', 'mobile_number', 'mobile_verified_at', 'email_login_enabled',
+        'username_login_enabled', 'mobile_login_enabled', 'password',
+    ];
+
     public function show(): JsonResponse
     {
         $id = Auth::id();
@@ -53,21 +59,27 @@ final class UserLoginIdentifierController
             AuthorizationBoundary::lockAuthorityInputs();
             // Serialize username reservations and user alias changes.
             DB::table('portal_installation')->where('id', 1)->lockForUpdate()->first();
-            $user = DB::table('users')->where('id', $id)->lockForUpdate()->first();
-            abort_if($user === null, 401);
-            abort_unless(Hash::check($input['password'], $user->password), 403);
+            $current = DB::table('users')->where('id', $id)->lockForUpdate()->first(self::SELECT);
+            abort_if($current === null, 401);
+            abort_unless(Hash::check($input['password'], $current->password), 403);
 
             $values = [
-                'username' => $user->username,
-                'mobile_number' => $user->mobile_number,
-                'email_login_enabled' => (bool) $user->email_login_enabled,
-                'username_login_enabled' => (bool) $user->username_login_enabled,
-                'mobile_login_enabled' => (bool) $user->mobile_login_enabled,
+                'username' => $current->username,
+                'mobile_number' => $current->mobile_number,
+                'email_login_enabled' => (bool) $current->email_login_enabled,
+                'username_login_enabled' => (bool) $current->username_login_enabled,
+                'mobile_login_enabled' => (bool) $current->mobile_login_enabled,
             ];
             foreach (self::FIELDS as $field) {
                 if (array_key_exists($field, $input)) {
                     $values[$field] = $input[$field];
                 }
+            }
+            // Changing the mobile number revokes verified ownership of it: a new number is
+            // unverified contact data until an authorized verification flow confirms it.
+            $mobileVerifiedAt = $current->mobile_verified_at;
+            if ($values['mobile_number'] !== $current->mobile_number) {
+                $mobileVerifiedAt = null;
             }
             if (is_string($values['username'])) {
                 $values['username'] = Str::lower($values['username']);
@@ -86,7 +98,7 @@ final class UserLoginIdentifierController
                 ]);
             }
 
-            DB::table('users')->where('id', $id)->update($values);
+            DB::table('users')->where('id', $id)->update($values + ['mobile_verified_at' => $mobileVerifiedAt]);
             DB::table('portal_events')->insert([
                 'id' => Str::uuid7()->toString(),
                 'actor_id' => $id,

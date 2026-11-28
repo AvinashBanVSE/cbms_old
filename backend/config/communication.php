@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Communication\EmailTransport;
 use App\Communication\OutboundMessage;
 
 /*
@@ -55,4 +56,22 @@ return [
             'key' => env('COMM_WHATSAPP_KEY'),
         ],
     ],
+
+    /*
+     * Transport classes per channel (provider-independent `ChannelTransport`
+     * implementations). Email ships with the platform transport. SMS/WhatsApp
+     * have no platform transport until an authorized provider integration is
+     * added, so they resolve to nothing and fail closed as `unavailable`. A
+     * transport class may be bound here for a connected provider or replaced
+     * with an isolated fake in tests; selecting a provider is out of scope.
+     */
+    'transports' => [
+        OutboundMessage::CHANNEL_EMAIL => EmailTransport::class,
+    ],
+
+    /*
+     * Bounded retry budget for a transient failure. Only `transient_failure`
+     * outcomes are retried, and `ambiguous` is never replayed.
+     */
+    'max_attempts' => 3,
 ];
