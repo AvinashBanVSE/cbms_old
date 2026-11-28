@@ -29,6 +29,23 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, signa
   return data as T
 }
 
+// Distinguish a valid empty list from a malformed payload. Returns null when the response is not
+// an array, so callers can render a controlled error state instead of a misleading empty-success.
+// This is the canonical authorization-screen guard: never derive an empty-success from untrusted data.
+export function toArray<T>(value: unknown): T[] | null {
+  return Array.isArray(value) ? (value as T[]) : null
+}
+
+// Derive a list from an authoritative array endpoint while preserving the four response states the
+// consumers must distinguish: loading, request/authorization failure (`error`), valid empty
+// (`list.length === 0`), and a malformed success payload (`malformed`). A malformed payload must
+// surface a controlled error, never a misleading empty-success.
+export function useList<T>(page: { data?: unknown; error?: string; loading: boolean }) {
+  const malformed = !page.loading && !page.error && page.data !== undefined && !Array.isArray(page.data)
+
+  return { list: (toArray<T>(page.data) ?? []) as T[], malformed, error: page.error, loading: page.loading }
+}
+
 export function usePage<T>(path: string | null, revision = 0) {
   const [result, setResult] = useState<{ key: string; value?: T; error?: string }>({ key: '' })
   const key = `${path}:${revision}`

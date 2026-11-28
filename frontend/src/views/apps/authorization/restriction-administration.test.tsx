@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -173,5 +173,65 @@ describe('RestrictionAdministration', () => {
     await userEvent.type(screen.getByLabelText('Reason'), 'Temporary restriction')
     expect(screen.getByRole('button', { name: 'Schedule expiry' })).toBeDisabled()
     expect(fetchMock.mock.calls.some(call => String(call[0]).includes('/expiry'))).toBe(false)
+  })
+
+  it('schedules a future expiry for an active deny', async () => {
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && url.includes('/csrf')) return Promise.resolve(json({ token: 'csrf' }))
+      if (init?.method === 'POST') return Promise.resolve(json({ status: 'pending' }))
+      if (url.includes('/denies/candidates')) return Promise.resolve(json(jsonWithPaging([])))
+      if (url.includes('/exceptions')) return Promise.resolve(json(jsonWithPaging([])))
+      if (url.includes('/denies')) return Promise.resolve(json(jsonWithPaging([deny])))
+
+      return Promise.resolve(json({}))
+    })
+
+    vi.stubGlobal('fetch', fetchMock)
+    renderAdmin()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Manage' }))
+    const future = new Date(Date.now() + 60 * 60 * 1000)
+    const stamp = `${future.getFullYear()}-${String(future.getMonth() + 1).padStart(2, '0')}-${String(future.getDate()).padStart(2, '0')}T12:30`
+
+    await userEvent.type(screen.getByLabelText('Reason'), 'Temporary restriction')
+
+    // jsdom cannot type datetime-local per-segment; set the value directly so futureExpiry() passes.
+    const expiryInput = screen.getByLabelText('Expires at') as HTMLInputElement
+
+    fireEvent.change(expiryInput, { target: { value: stamp } })
+    await userEvent.click(screen.getByRole('button', { name: 'Schedule expiry' }))
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Submitted for independent review.'))
+    const [url, request] = fetchMock.mock.calls.find(([target]) => String(target).includes('/expiry')) as [string, RequestInit]
+
+    expect(url).toContain('/roles/denies/deny-1/expiry')
+    expect(JSON.parse(String(request.body))).toMatchObject({ reason: 'Temporary restriction' })
+    expect(JSON.parse(String(request.body)).expires_at).toBeTruthy()
+  })
+
+  it('requests a selected-records exception with a comma separated target list', async () => {
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && url.includes('/csrf')) return Promise.resolve(json({ token: 'csrf' }))
+      if (init?.method === 'POST') return Promise.resolve(json({ status: 'pending' }))
+      if (url.includes('/denies/candidates')) return Promise.resolve(json(jsonWithPaging([])))
+      if (url.includes('/exceptions')) return Promise.resolve(json(jsonWithPaging([])))
+      if (url.includes('/denies')) return Promise.resolve(json(jsonWithPaging([deny])))
+
+      return Promise.resolve(json({}))
+    })
+
+    vi.stubGlobal('fetch', fetchMock)
+    renderAdmin()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Manage' }))
+    await userEvent.type(screen.getByLabelText('Reason'), 'Narrower context approved')
+    await userEvent.selectOptions(screen.getByLabelText('Waiver scope'), 'selector')
+    await userEvent.type(screen.getByLabelText('Mapping records (comma separated)'), 'm-1, m-2')
+    await userEvent.click(screen.getByRole('button', { name: 'Request exception' }))
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Submitted for independent review.'))
+    const [, request] = fetchMock.mock.calls.find(([target, init]) => String(target).includes('/exceptions') && (init as RequestInit | undefined)?.method === 'POST') as [string, RequestInit]
+
+    expect(JSON.parse(String(request.body))).toMatchObject({ scope: 'selector', target_ids: ['m-1', 'm-2'] })
   })
 })

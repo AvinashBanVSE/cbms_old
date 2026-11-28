@@ -11,6 +11,12 @@ import { approvalResult } from './approval-contract'
 import { accessActionTargetPath, accessActionUsersPath, accessActionPermissionsPath, permissionNames, accessDecisionPath, accessPaths, accessSubmissionResult, delegationListPath, delegationRevocationPath } from './access-operation-contract'
 import type { AccessBinding, AccessPolicyOperation, AccessRequest, AccessResponse, AccountState, DirectAccess, RevocableDelegation, AccessPermissionCatalogue } from './access-operation-contract'
 
+// Runtime guard: the delegation list is an authoritative array contract; a malformed payload must
+// render a controlled empty state rather than crash the delegation panel.
+function asArray<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : []
+}
+
 export function AccessOperations() {
   const [operation, setOperation] = useState<AccessPolicyOperation>('account_provision')
   const [code, setCode] = useState('')
@@ -113,8 +119,8 @@ function BoundOperation({ binding, canExecute, busy, setBusy }: { binding: Acces
     {!canExecute && <p className='text-sm text-muted-foreground'>Review only. Operation execution is not available under your current authority.</p>}
     <h4 className='font-medium'>Pending operation requests</h4>
     {queue.loading && <p>Loading requests…</p>}{queue.error && <p role='alert'>{queue.error}</p>}
-    {queue.data?.length === 0 && <p>No pending requests.</p>}
-    {queue.data?.map(row => <div key={row.id} className='space-y-2 rounded border p-3'>
+    {asArray<AccessRequest>(queue.data).length === 0 && <p>No pending requests.</p>}
+    {asArray<AccessRequest>(queue.data).map(row => <div key={row.id} className='space-y-2 rounded border p-3'>
       <dl className='grid gap-1 break-all text-sm'>
         <div><dt>Request ID</dt><dd>{row.id}</dd></div><div><dt>Requester ID</dt><dd>{row.requester_id}</dd></div>
         <div><dt>Approval stage</dt><dd>{row.stage + 1}</dd></div><div><dt>Reason</dt><dd>{row.payload.reason}</dd></div>
@@ -142,8 +148,8 @@ function DelegationRevocations({ binding, labels, busy, onRevoke }: { labels: Re
     <h4 className='font-medium'>Unexpired delegations</h4>
     <p className='text-sm text-muted-foreground'>Includes currently unusable delegations. A listed grant is not proof of effective access.</p>
     {grants.loading && <p>Loading delegations…</p>}{grants.error && <p role='alert'>{grants.error}</p>}
-    {grants.data?.data.length === 0 && <p>No unexpired, unrevoked delegations on this page.</p>}
-    {grants.data?.data.map(grant => <div key={grant.id} className='space-y-2 rounded border p-3 text-sm'>
+    {asArray<RevocableDelegation>(grants.data?.data).length === 0 && <p>No unexpired, unrevoked delegations on this page.</p>}
+    {asArray<RevocableDelegation>(grants.data?.data).map(grant => <div key={grant.id} className='space-y-2 rounded border p-3 text-sm'>
       <p>Recipient: {grant.code}</p><p>Permissions: {permissionNames(grant.allowed_actions, labels)}</p>
       <p>Starts: {grant.starts_at}</p><p>Expires: {grant.ends_at}</p>
       {grant.inactive_actions.length > 0 && <p className='text-muted-foreground'>Revocation is frozen while these permissions are inactive: {permissionNames(grant.inactive_actions, labels)}.</p>}

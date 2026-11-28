@@ -5,7 +5,7 @@ import { useRef, useState } from 'react'
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { api, EntityPicker, ReviewerCandidatePicker, usePage } from './client'
+import { api, EntityPicker, ReviewerCandidatePicker, toArray, usePage } from './client'
 import type { Entity, Page } from './client'
 import { cataloguePath, catalogueApprovalsPath, catalogueEditPath, catalogueDecisionPath, catalogueProposal, catalogueReasonRequired, catalogueSubmissionResult, cataloguePolicyPath, policyApprovalsPath, policyDecisionPath, policyEditorOperations, accessPolicyTargetsPath, accessPolicyPath, cataloguePolicyProposal, policyCancellationFields, cataloguePolicySubmissionResult, catalogueReviewersPath, reviewerIds, accessSourcesPath, sourceBinding, accessSubjectsPath, accessReviewersPath, policyReviewerRolesPath } from './catalogue-contract'
 import type { Permission, CatalogueRequest, CatalogueResponse, CataloguePolicy, CataloguePolicyRequest, CataloguePolicyProposal, PolicyEditorOperation, PolicySource, PolicySourceKind, PolicySubject } from './catalogue-contract'
@@ -16,6 +16,15 @@ import { AccessOperations } from './access-operations'
 import { NotificationSettings } from './notification-settings'
 import { ModuleAvailabilitySettings } from './module-availability'
 import { BusinessLifecycleSettings } from './business-lifecycle'
+
+// A malformed (non-array) payload must surface a controlled error, never a misleading empty-success.
+const MALFORMED_RESPONSE = 'Malformed response received. The request list could not be read; refresh before retrying. No decisions have been made.'
+
+
+// toArray() returns null for a non-array, so `malformed` is a documented controlled-error state.
+function malformedAlert(value: unknown) {
+  return value !== undefined && !Array.isArray(value)
+}
 
 export function LivePermissionsApp() {
   const [revision, setRevision] = useState(0)
@@ -54,8 +63,9 @@ export function LivePermissionsApp() {
         <h2 className='font-medium'>Catalogue approval requests</h2>
         <p className='text-sm text-muted-foreground'>Review permission is separate from catalogue management. Eligible pending requests can be reviewed without permission to edit the catalogue.</p>
         {queue.loading && <p>Loading requests…</p>}{queue.error && <p role='alert'>{queue.error}</p>}
-        {queue.data?.length === 0 && <p>No pending requests.</p>}
-        {queue.data?.map(row => <div key={row.id} className='space-y-2 rounded border p-3'>
+        {malformedAlert(queue.data) && <p role='alert'>{MALFORMED_RESPONSE}</p>}
+        {toArray<CatalogueRequest>(queue.data)?.length === 0 && <p>No pending requests.</p>}
+        {toArray<CatalogueRequest>(queue.data)?.map(row => <div key={row.id} className='space-y-2 rounded border p-3'>
           <h3 className='font-medium'>{row.payload.name}</h3>
           <dl className='grid gap-1 break-all text-sm'>
             <div><dt>Proposed name</dt><dd>{row.payload.name}</dd></div>
@@ -158,8 +168,9 @@ function ConfigurationApprovalSection() {
     </form>}
     {path && <Button type='button' variant='outline' disabled={busy} onClick={() => setRevision(v => v + 1)}>Refresh requests</Button>}
     {queue.error && <p role='alert'>{queue.error}</p>}{queue.loading && <p>Loading requests…</p>}
-    {queue.data?.length === 0 && <p>No pending requests.</p>}
-    {queue.data?.map(row => <div className='space-y-2 rounded border p-3' key={row.id}>
+    {malformedAlert(queue.data) && <p role='alert'>{MALFORMED_RESPONSE}</p>}
+    {toArray<ConfigurationRequest>(queue.data)?.length === 0 && <p>No pending requests.</p>}
+    {toArray<ConfigurationRequest>(queue.data)?.map(row => <div className='space-y-2 rounded border p-3' key={row.id}>
       <dl className='space-y-1 text-sm'>{Object.entries(row.summary).map(([label, value]) => <div key={label}><dt className='font-medium'>{label}</dt><dd>{Array.isArray(value) ? value.join(', ') || 'None' : value}</dd></div>)}</dl>
       <p className='text-sm'>Approval stage {row.stage + 1}{row.expires_at ? ` · Expires ${row.expires_at}` : ''}</p>
       <DecisionButtons busy={busy} eligible={row.can_decide} onDecision={decision => void decide(row.id, decision)} />
@@ -202,8 +213,9 @@ function AccessSources({ path, governingEditable, revision, busy, run }: PolicyS
   return <section className='space-y-3 rounded border p-3'>
     <h3 className='font-medium'>Governing and subject policy sources</h3>
     {sources.loading && <p>Loading sources…</p>}{sources.error && <p role='alert'>{sources.error}</p>}
-    {sources.data && <><Button type='button' variant='outline' disabled={busy} onClick={() => { setSelection('new'); setKind(governingEditable ? 'inherited' : 'user'); setSubject(null) }}>Create source</Button>
-      {sources.data.map(row => <div className='flex flex-wrap items-center gap-2 break-all rounded border p-2 text-sm' key={row.id}>
+    {malformedAlert(sources.data) && <p role='alert'>{MALFORMED_RESPONSE}</p>}
+    {!malformedAlert(sources.data) && sources.data && <><Button type='button' variant='outline' disabled={busy} onClick={() => { setSelection('new'); setKind(governingEditable ? 'inherited' : 'user'); setSubject(null) }}>Create source</Button>
+      {(toArray<PolicySource>(sources.data) ?? []).map(row => <div className='flex flex-wrap items-center gap-2 break-all rounded border p-2 text-sm' key={row.id}>
         <span>{row.source} · Version {row.version} · {row.user_id ?? row.role_id ?? row.governing_business_id}{row.source === 'user' && row.explicit_no_approval && row.stages.length === 0 ? ' · Explicit no-approval policy' : ''}</span>
         <Button type='button' variant='outline' size='sm' disabled={busy} onClick={() => setSelection(row.id)}>Edit</Button>
       </div>)}</>}
@@ -234,8 +246,9 @@ function PolicySubjectPicker({ path, kind, value, onChange, disabled, revision }
     <label className='block text-sm'>Search by {kind === 'user' ? 'user code' : 'role name'}<Input disabled={disabled} maxLength={100} value={search} onChange={event => { setSearch(event.target.value); setPage(1) }} /></label>
     {value && <p className='text-sm'>Selected: {value.label}</p>}
     {subjects.loading && <p>Loading subjects…</p>}{subjects.error && <p role='alert'>{subjects.error}</p>}
-    <select aria-label={`Select ${kind}`} className='w-full rounded-md border bg-background p-2' disabled={disabled || subjects.loading} value={subjects.data?.data.some(row => row.id === value?.id) ? value?.id : ''} onChange={event => onChange(subjects.data?.data.find(row => row.id === event.target.value) ?? null)}>
-      <option value=''>Choose {kind}</option>{subjects.data?.data.map(row => <option value={row.id} key={row.id}>{row.label}</option>)}
+      {malformedAlert(subjects.data?.data) && <p role='alert'>{MALFORMED_RESPONSE}</p>}
+    <select aria-label={`Select ${kind}`} className='w-full rounded-md border bg-background p-2' disabled={disabled || subjects.loading} value={(toArray<PolicySubject>(subjects.data?.data) ?? []).some(row => row.id === value?.id) ? value?.id : ''} onChange={event => onChange((toArray<PolicySubject>(subjects.data?.data) ?? []).find(row => row.id === event.target.value) ?? null)}>
+      <option value=''>Choose {kind}</option>{(toArray<PolicySubject>(subjects.data?.data) ?? []).map(row => <option value={row.id} key={row.id}>{row.label}</option>)}
     </select>
     <div className='flex items-center gap-2'><Button type='button' variant='outline' disabled={disabled || page === 1} onClick={() => setPage(old => old - 1)}>Previous</Button><span>Page {page}</span><Button type='button' variant='outline' disabled={disabled || !subjects.data?.next_page_url} onClick={() => setPage(old => old + 1)}>Next</Button></div>
     <p className='text-sm text-muted-foreground'>Only subjects in the selected business are listed. The server revalidates every policy change.</p>
@@ -255,8 +268,9 @@ function PolicySection({ path, title, catalogue, revision, busy, run }: PolicySe
         <h3 className='font-medium'>Policy change requests</h3>
         <p className='text-sm text-muted-foreground'>Policy-change review is independent of the underlying action and does not grant policy editing authority.</p>
         {policyQueue.loading && <p>Loading requests…</p>}{policyQueue.error && <p role='alert'>{policyQueue.error}</p>}
-        {policyQueue.data?.length === 0 && <p>No pending policy changes.</p>}
-        {policyQueue.data?.map(row => <div key={row.id} className='space-y-2 rounded border p-3'>
+        {malformedAlert(policyQueue.data) && <p role='alert'>{MALFORMED_RESPONSE}</p>}
+        {toArray<CataloguePolicyRequest>(policyQueue.data)?.length === 0 && <p>No pending policy changes.</p>}
+        {toArray<CataloguePolicyRequest>(policyQueue.data)?.map(row => <div key={row.id} className='space-y-2 rounded border p-3'>
           <dl className='grid gap-1 break-all text-sm'>
             <div><dt>Policy source</dt><dd>{row.payload.source ?? 'Business default'}</dd></div>
             {row.payload.source_id && <div><dt>Source ID</dt><dd>{row.payload.source_id}</dd></div>}

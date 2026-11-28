@@ -139,3 +139,35 @@ describe('AccessOperations', () => {
     expect(await screen.findByText(/Review only/)).toBeInTheDocument()
   })
 })
+
+  it('revokes an unexpired delegation through the independent revocation path', async () => {
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && url.includes('/csrf')) return Promise.resolve(json({ token: 'csrf' }))
+      if (init?.method === 'POST') return Promise.resolve(json({ status: 'revoked' }))
+      if (url.includes('/permissions')) return Promise.resolve(json({ data: ['users.view'], labels: { 'users.view': 'View users' }, inactive: [], can_execute: true }))
+      if (url.includes('access-action-targets/delegate_access')) return Promise.resolve(json(page([entity])))
+      if (url.includes('access-delegations?')) return Promise.resolve(json(page([{ id: 'del-1', code: 'AA0002', allowed_actions: ['users.view'], inactive_actions: [], starts_at: '2026-01-01', ends_at: '2026-12-31' }])))
+
+      return Promise.resolve(json(page([])))
+    })
+
+    vi.stubGlobal('fetch', fetchMock)
+    render(<AccessOperations />)
+
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Operation' }), 'delegate_access')
+    await waitFor(() => expect(screen.getByRole('option', { name: /Alpha Org/ })).toBeInTheDocument())
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Business entity' }), 'biz-1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Load operation' }))
+
+    expect(await screen.findByText('Unexpired delegations')).toBeInTheDocument()
+    expect(screen.getByText('Recipient: AA0002')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Select for revocation' }))
+    await userEvent.type(screen.getByLabelText('Revocation reason'), 'Delegation no longer required')
+    await userEvent.click(screen.getByRole('button', { name: 'Revoke delegation' }))
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Delegation revoked.'))
+    const [revokeUrl, request] = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith('/revoke') && (init as RequestInit | undefined)?.method === 'POST') as unknown as [string, RequestInit]
+
+    expect(revokeUrl).toBeTruthy()
+    expect(JSON.parse(String(request.body))).toEqual({ reason: 'Delegation no longer required' })
+  })

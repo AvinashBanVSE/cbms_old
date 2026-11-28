@@ -15,7 +15,7 @@ const UnauthorizedAccess401 = () => {
         <p className='text-muted-foreground mb-6 max-w-sm'>
           This page is only available to logged-in users. Please sign in to access the content.
         </p>
-        <Button render={<Link href='/pages/auth/login-v1' />} nativeButton={false} size='lg'>
+        <Button render={<Link href='/pages/auth/login-v3' />} nativeButton={false} size='lg'>
           Sign In
         </Button>
       </div>

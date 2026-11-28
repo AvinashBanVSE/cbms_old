@@ -30,6 +30,12 @@ function LifecycleRequestRow({ row, busy, base, submitRequest }: { row: Lifecycl
   </div>
 }
 
+// Runtime guard: the closure-approval inbox is an authoritative array contract; a malformed payload
+// must render a controlled empty state rather than crash the lifecycle screen.
+function asArray<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : []
+}
+
 export function BusinessLifecycleSettings() {
   const [entity, setEntity] = useState<Entity | null>(null)
   const [busy, setBusy] = useState(false)
@@ -79,8 +85,8 @@ function LifecycleDetails({ entity, busy, setBusy }: { entity: Entity; busy: boo
     <div className='space-y-2 border-t pt-3'>
       <h3 className='font-medium'>Pending lifecycle requests</h3>
       {inbox.loading && <p>Loading requests…</p>}{inbox.error && <p role='alert'>{inbox.error}</p>}
-      {inbox.data?.data.length === 0 && <p>No visible pending requests.</p>}
-      {inbox.data?.data.map(row => <LifecycleRequestRow key={row.id} row={row} busy={busy} base={base} submitRequest={run} />)}
+      {asArray<LifecycleRequest>(inbox.data?.data).length === 0 && <p>No visible pending requests.</p>}
+      {asArray<LifecycleRequest>(inbox.data?.data).map(row => <LifecycleRequestRow key={row.id} row={row} busy={busy} base={base} submitRequest={run} />)}
       <Pager page={page} setPage={setPage} data={inbox.data} />
     </div>
     <Button type='button' variant='outline' disabled={busy} onClick={() => setRevision(old => old + 1)}>Refresh lifecycle</Button>

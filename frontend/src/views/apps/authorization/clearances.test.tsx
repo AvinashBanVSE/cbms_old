@@ -49,3 +49,49 @@ describe('LiveClearancesApp', () => {
     expect(screen.getByText(/not an eligible reviewer/i)).toBeInTheDocument()
   })
 })
+
+  it('revokes an existing clearance grant with a reason and confirms success', async () => {
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') return Promise.resolve(json({ revoked: true }))
+      if (url.includes('clearance-businesses?source=user')) return Promise.resolve(json({ data: [entity], next_page_url: null, prev_page_url: null }))
+      if (url.includes('/candidates')) return Promise.resolve(json({ data: [], next_page_url: null, prev_page_url: null }))
+      if (url.includes('/grants')) return Promise.resolve(json({ data: [{ id: 'g-1', label: 'AA0001', classification: 'sensitive' }], next_page_url: null, prev_page_url: null }))
+      if (url.includes('/approvals')) return Promise.resolve(json({ data: [] }))
+
+      return Promise.resolve(json({ data: [] }))
+    })
+
+    vi.stubGlobal('fetch', fetchMock)
+    render(<LiveClearancesApp />)
+
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Business entity' }), 'biz-1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Revoke grant' }))
+    await userEvent.type(screen.getByLabelText('Revocation reason'), 'Clearance no longer required')
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm revocation' }))
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Clearance grant revoked.'))
+    const [revokeUrl, request] = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === 'DELETE') as [string, RequestInit]
+
+    expect(revokeUrl).toContain('/clearances/user/g-1')
+    expect(JSON.parse(String(request.body))).toEqual({ reason: 'Clearance no longer required' })
+  })
+
+  it('flags an unexpected revoke response instead of reporting success', async () => {
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') return Promise.resolve(json({ revoked: false }))
+      if (url.includes('clearance-businesses?source=user')) return Promise.resolve(json({ data: [entity], next_page_url: null, prev_page_url: null }))
+      if (url.includes('/candidates')) return Promise.resolve(json({ data: [], next_page_url: null, prev_page_url: null }))
+      if (url.includes('/grants')) return Promise.resolve(json({ data: [{ id: 'g-1', label: 'AA0001', classification: 'normal' }], next_page_url: null, prev_page_url: null }))
+      if (url.includes('/approvals')) return Promise.resolve(json({ data: [] }))
+
+      return Promise.resolve(json({ data: [] }))
+    }))
+    render(<LiveClearancesApp />)
+
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Business entity' }), 'biz-1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Revoke grant' }))
+    await userEvent.type(screen.getByLabelText('Revocation reason'), 'Clearance no longer required')
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm revocation' }))
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Unexpected response. Refresh before retrying.'))
+  })
