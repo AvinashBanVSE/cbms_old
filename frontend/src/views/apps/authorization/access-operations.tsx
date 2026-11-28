@@ -4,7 +4,7 @@ import { useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { api, EntityPicker, Pager, usePage } from './client'
+import { api, EntityPicker, Pager, usePage, toArray } from './client'
 import type { Entity, Page } from './client'
 import { accessPolicyOperations } from './catalogue-contract'
 import { approvalResult } from './approval-contract'
@@ -13,8 +13,12 @@ import type { AccessBinding, AccessPolicyOperation, AccessRequest, AccessRespons
 
 // Runtime guard: the delegation list is an authoritative array contract; a malformed payload must
 // render a controlled empty state rather than crash the delegation panel.
-function asArray<T>(value: unknown): T[] {
-  return Array.isArray(value) ? (value as T[]) : []
+// toArray() (SSOT client) returns null for a non-array, so a malformed success payload surfaces a
+// controlled error instead of a misleading empty-success state.
+const MALFORMED_RESPONSE = 'Malformed response received. The request list could not be read; refresh before retrying. No decisions have been made.'
+
+function malformedAlert(value: unknown) {
+  return value !== undefined && !Array.isArray(value)
 }
 
 export function AccessOperations() {
@@ -119,8 +123,9 @@ function BoundOperation({ binding, canExecute, busy, setBusy }: { binding: Acces
     {!canExecute && <p className='text-sm text-muted-foreground'>Review only. Operation execution is not available under your current authority.</p>}
     <h4 className='font-medium'>Pending operation requests</h4>
     {queue.loading && <p>Loading requests…</p>}{queue.error && <p role='alert'>{queue.error}</p>}
-    {asArray<AccessRequest>(queue.data).length === 0 && <p>No pending requests.</p>}
-    {asArray<AccessRequest>(queue.data).map(row => <div key={row.id} className='space-y-2 rounded border p-3'>
+    {malformedAlert(queue.data) && <p role='alert'>{MALFORMED_RESPONSE}</p>}
+    {toArray<AccessRequest>(queue.data)?.length === 0 && <p>No pending requests.</p>}
+    {toArray<AccessRequest>(queue.data)?.map(row => <div key={row.id} className='space-y-2 rounded border p-3'>
       <dl className='grid gap-1 break-all text-sm'>
         <div><dt>Request ID</dt><dd>{row.id}</dd></div><div><dt>Requester ID</dt><dd>{row.requester_id}</dd></div>
         <div><dt>Approval stage</dt><dd>{row.stage + 1}</dd></div><div><dt>Reason</dt><dd>{row.payload.reason}</dd></div>
@@ -148,8 +153,9 @@ function DelegationRevocations({ binding, labels, busy, onRevoke }: { labels: Re
     <h4 className='font-medium'>Unexpired delegations</h4>
     <p className='text-sm text-muted-foreground'>Includes currently unusable delegations. A listed grant is not proof of effective access.</p>
     {grants.loading && <p>Loading delegations…</p>}{grants.error && <p role='alert'>{grants.error}</p>}
-    {asArray<RevocableDelegation>(grants.data?.data).length === 0 && <p>No unexpired, unrevoked delegations on this page.</p>}
-    {asArray<RevocableDelegation>(grants.data?.data).map(grant => <div key={grant.id} className='space-y-2 rounded border p-3 text-sm'>
+    {malformedAlert(grants.data?.data) && <p role='alert'>{MALFORMED_RESPONSE}</p>}
+    {toArray<RevocableDelegation>(grants.data?.data)?.length === 0 && <p>No unexpired, unrevoked delegations on this page.</p>}
+    {toArray<RevocableDelegation>(grants.data?.data)?.map(grant => <div key={grant.id} className='space-y-2 rounded border p-3 text-sm'>
       <p>Recipient: {grant.code}</p><p>Permissions: {permissionNames(grant.allowed_actions, labels)}</p>
       <p>Starts: {grant.starts_at}</p><p>Expires: {grant.ends_at}</p>
       {grant.inactive_actions.length > 0 && <p className='text-muted-foreground'>Revocation is frozen while these permissions are inactive: {permissionNames(grant.inactive_actions, labels)}.</p>}

@@ -191,7 +191,10 @@ describe('RestrictionAdministration', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: 'Manage' }))
     const future = new Date(Date.now() + 60 * 60 * 1000)
-    const stamp = `${future.getFullYear()}-${String(future.getMonth() + 1).padStart(2, '0')}-${String(future.getDate()).padStart(2, '0')}T12:30`
+    // Derive the time components from `future` (not a fixed clock time) so the stamp is always
+    // genuinely ahead of Date.now(), which futureExpiry() correctly enforces.
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const stamp = `${future.getFullYear()}-${pad(future.getMonth() + 1)}-${pad(future.getDate())}T${pad(future.getHours())}:${pad(future.getMinutes())}`
 
     await userEvent.type(screen.getByLabelText('Reason'), 'Temporary restriction')
 

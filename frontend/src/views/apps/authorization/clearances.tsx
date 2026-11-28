@@ -5,7 +5,7 @@ import { useRef, useState } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { api, EntityPicker, Pager, usePage } from './client'
+import { api, EntityPicker, Pager, usePage, toArray } from './client'
 import type { Entity, Page } from './client'
 import { accessChangeResult, clearanceBusinessesPath, clearanceListPath, clearancePath, clearanceProposal, clearanceRevokePath } from './scope-clearance-contract'
 import type { ClearanceSource } from './scope-clearance-contract'
@@ -17,8 +17,12 @@ type RequestRow = { id: string; target_label: string | null; requester_code: str
 
 // Runtime guard: clearance grants and approval requests are authoritative array contracts; a
 // malformed payload must render a controlled empty state rather than crash the panel.
-function asArray<T>(value: unknown): T[] {
-  return Array.isArray(value) ? (value as T[]) : []
+// toArray() (SSOT client) returns null for a non-array, so a malformed success payload surfaces a
+// controlled error instead of a misleading empty-success state.
+const MALFORMED_RESPONSE = 'Malformed response received. The list could not be read; refresh before retrying. No decisions have been made.'
+
+function malformedAlert(value: unknown) {
+  return value !== undefined && !Array.isArray(value)
 }
 
 export function LiveClearancesApp() {
@@ -100,16 +104,18 @@ function ClearancePanel({ entity, source, busy, setBusy }: { entity: Entity; sou
       </form>
       <section className='space-y-2 rounded border p-3'>
         <h3 className='font-medium'>Existing clearance grants</h3>
-        {grants.loading && <p>Loading grants…</p>}{grants.error && <p role='alert'>{grants.error}</p>}{asArray<Grant>(grants.data?.data).length === 0 && <p>No grants.</p>}
-        {asArray<Grant>(grants.data?.data).map(row => <div className='flex flex-wrap items-center justify-between gap-2 border-b pb-2' key={row.id}><span>{row.label} · {row.classification === 'sensitive' ? 'Sensitive' : 'Normal'}</span><Button variant='outline' size='sm' disabled={busy} onClick={() => { setRevoke(row); setRevokeReason('') }}>Revoke grant</Button></div>)}
+        {grants.loading && <p>Loading grants…</p>}{grants.error && <p role='alert'>{grants.error}</p>}{malformedAlert(grants.data?.data) && <p role='alert'>{MALFORMED_RESPONSE}</p>}
+        {toArray<Grant>(grants.data?.data)?.length === 0 && <p>No grants.</p>}
+        {toArray<Grant>(grants.data?.data)?.map(row => <div className='flex flex-wrap items-center justify-between gap-2 border-b pb-2' key={row.id}><span>{row.label} · {row.classification === 'sensitive' ? 'Sensitive' : 'Normal'}</span><Button variant='outline' size='sm' disabled={busy} onClick={() => { setRevoke(row); setRevokeReason('') }}>Revoke grant</Button></div>)}
         <Pager page={grantPage} setPage={setGrantPage} data={grants.data} />
         {revoke && <form className='space-y-2 border-t pt-3' onSubmit={e => { e.preventDefault(); remove() }}><p>Revoke the {source} clearance grant for {revoke.label}? Other independently granted clearance may remain effective.</p><Input aria-label='Revocation reason' required maxLength={1000} disabled={busy} value={revokeReason} onChange={e => setRevokeReason(e.target.value)} /><Button variant='destructive' type='submit' disabled={busy || !revokeReason.trim()}>Confirm revocation</Button> <Button variant='outline' type='button' disabled={busy} onClick={() => setRevoke(null)}>Cancel</Button></form>}
       </section>
     </>}
     <section className='space-y-2 rounded border p-3'>
       <h3 className='font-medium'>Clearance approval requests</h3>
-      {queue.loading && <p>Loading requests…</p>}{queue.error && <p role='alert'>{queue.error}</p>}{asArray<RequestRow>(queue.data?.data).length === 0 && <p>No pending requests.</p>}
-      {asArray<RequestRow>(queue.data?.data).map(row => <div className='space-y-2 rounded border p-3' key={row.id}>
+      {queue.loading && <p>Loading requests…</p>}{queue.error && <p role='alert'>{queue.error}</p>}{malformedAlert(queue.data?.data) && <p role='alert'>{MALFORMED_RESPONSE}</p>}
+      {toArray<RequestRow>(queue.data?.data)?.length === 0 && <p>No pending requests.</p>}
+      {toArray<RequestRow>(queue.data?.data)?.map(row => <div className='space-y-2 rounded border p-3' key={row.id}>
         <h4 className='font-medium'>{row.target_label ?? 'Unavailable target'} · Sensitive clearance</h4>
         <p className='text-sm'>Requested by {row.requester_code ?? 'Unavailable user'} · Stage {row.stage + 1}/{row.stage_count}</p>
         <p className='text-sm'>Beneficiaries: {row.beneficiary_codes.join(', ') || 'None'}</p><p className='text-sm break-words'>Reason: {row.reason}</p>{row.expires_at && <p className='text-sm'>Expires: {row.expires_at}</p>}

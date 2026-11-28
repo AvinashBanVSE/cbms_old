@@ -4,7 +4,7 @@ import { useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { api, EntityPicker, Pager, ReviewerCandidatePicker, splitCodes, usePage } from './client'
+import { api, EntityPicker, Pager, ReviewerCandidatePicker, splitCodes, usePage, toArray } from './client'
 import type { Entity, Page } from './client'
 
 type Lifecycle = { state: string; version: number; allowed_transitions: string[] }
@@ -32,8 +32,12 @@ function LifecycleRequestRow({ row, busy, base, submitRequest }: { row: Lifecycl
 
 // Runtime guard: the closure-approval inbox is an authoritative array contract; a malformed payload
 // must render a controlled empty state rather than crash the lifecycle screen.
-function asArray<T>(value: unknown): T[] {
-  return Array.isArray(value) ? (value as T[]) : []
+// toArray() (SSOT client) returns null for a non-array, so a malformed success payload surfaces a
+// controlled error instead of a misleading empty-success state.
+const MALFORMED_RESPONSE = 'Malformed response received. The list could not be read; refresh before retrying. No decisions have been made.'
+
+function malformedAlert(value: unknown) {
+  return value !== undefined && !Array.isArray(value)
 }
 
 export function BusinessLifecycleSettings() {
@@ -85,8 +89,9 @@ function LifecycleDetails({ entity, busy, setBusy }: { entity: Entity; busy: boo
     <div className='space-y-2 border-t pt-3'>
       <h3 className='font-medium'>Pending lifecycle requests</h3>
       {inbox.loading && <p>Loading requests…</p>}{inbox.error && <p role='alert'>{inbox.error}</p>}
-      {asArray<LifecycleRequest>(inbox.data?.data).length === 0 && <p>No visible pending requests.</p>}
-      {asArray<LifecycleRequest>(inbox.data?.data).map(row => <LifecycleRequestRow key={row.id} row={row} busy={busy} base={base} submitRequest={run} />)}
+      {malformedAlert(inbox.data?.data) && <p role='alert'>{MALFORMED_RESPONSE}</p>}
+      {toArray<LifecycleRequest>(inbox.data?.data)?.length === 0 && <p>No visible pending requests.</p>}
+      {toArray<LifecycleRequest>(inbox.data?.data)?.map(row => <LifecycleRequestRow key={row.id} row={row} busy={busy} base={base} submitRequest={run} />)}
       <Pager page={page} setPage={setPage} data={inbox.data} />
     </div>
     <Button type='button' variant='outline' disabled={busy} onClick={() => setRevision(old => old + 1)}>Refresh lifecycle</Button>
