@@ -7,6 +7,7 @@ import type { ReactNode } from 'react'
 // Component Imports
 import Footer from '@/components/layout/Footer'
 import Header from '@/components/layout/Header'
+import AuthGate from '@/components/layout/AuthGate'
 import Sidebar from '@/components/layout/Sidebar'
 import { SidebarInset } from '@/components/ui/sidebar'
 import { Toaster } from '@/components/ui/sonner'
@@ -22,22 +23,24 @@ const PagesLayout = ({ children }: Readonly<{ children: ReactNode }>) => {
 
   return (
     <div className='flex h-full w-full min-w-0'>
-      <Suspense>
-        <Sidebar />
-      </Suspense>
-      <SidebarInset className='flex flex-1 flex-col'>
-        <Header />
-        <main
-          className={cn(
-            'mx-auto size-full flex-1 px-4 py-6 sm:px-6',
-            settings.layout === 'compact' ? 'mx-auto max-w-360' : 'w-full'
-          )}
-        >
-          {children}
-        </main>
-        <Toaster />
-        <Footer />
-      </SidebarInset>
+      <AuthGate>
+        <Suspense>
+          <Sidebar />
+          <SidebarInset className='flex flex-1 flex-col'>
+            <Header />
+            <main
+              className={cn(
+                'mx-auto size-full flex-1 px-4 py-6 sm:px-6',
+                settings.layout === 'compact' ? 'mx-auto max-w-360' : 'w-full'
+              )}
+            >
+              {children}
+            </main>
+            <Toaster />
+            <Footer />
+          </SidebarInset>
+        </Suspense>
+      </AuthGate>
     </div>
   )
 }

@@ -12,7 +12,7 @@ import * as Icon from 'lucide-react'
 import { ChevronRightIcon, SquareArrowOutUpRightIcon } from 'lucide-react'
 
 // Type Imports
-import type { MenuGroupSubItem, MenuItem, MenuSubItem } from '@/configs/navConfig'
+import type { MenuGroupSubItem, MenuItem, MenuSubItem, NavItem } from '@/configs/navConfig'
 
 // Component Imports
 import LogoSvg from '@/assets/svg/logo'
@@ -37,6 +37,7 @@ import {
 import { navItems } from '@/configs/navConfig'
 import themeConfig from '@/configs/themeConfig'
 import { useSettings } from '@/hooks/use-settings'
+import { useSession } from '@/contexts/sessionContext'
 
 // Util Imports
 import { cn } from '@/lib/utils'
@@ -44,6 +45,22 @@ import { cn } from '@/lib/utils'
 const isSubGroup = (item: MenuSubItem): item is MenuGroupSubItem => 'childItems' in item
 
 const isExternalLink = (href: string) => href.startsWith('http://') || href.startsWith('https://')
+
+/**
+ * Filter the nav by effective `workspace-access` authorization (§4.3).
+ *
+ * A business entry with a `workspace` key is shown only when the authenticated User holds that
+ * administration capability; ungated entries (e.g. Dashboard) always show. Visibility only — the
+ * backend still authorizes every route.
+ */
+export function authorizedNavItems(items: NavItem[], hasAdministration: (workspace: string) => boolean): NavItem[] {
+  return items
+    .map(navItem => ({
+      ...navItem,
+      items: navItem.items.filter(item => (item.workspace ? hasAdministration(item.workspace) : true))
+    }))
+    .filter(navItem => navItem.items.length > 0)
+}
 
 function isLinkActive(
   href: string,
@@ -231,6 +248,7 @@ const SidebarLayout = () => {
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const { settings } = useSettings()
+  const { hasAdministration } = useSession()
 
   // Use 'icon' as default collapsible behavior when sidebarOpen is true
   // This ensures the sidebar trigger still works
@@ -256,7 +274,7 @@ const SidebarLayout = () => {
         </SidebarMenu>
       </SidebarHeader>
       <SidebarContent className='group-data-[collapsible=icon]:overflow-y-auto'>
-        {navItems.map((navItem, index) => {
+        {authorizedNavItems(navItems, hasAdministration).map((navItem, index) => {
           return (
             <SidebarGroupedMenuItems
               key={navItem.groupLabel || index}

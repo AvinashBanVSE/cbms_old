@@ -33,6 +33,7 @@ use App\Http\Controllers\OrganizationAccessController;
 use App\Http\Controllers\OrganizationCredentialController;
 use App\Http\Controllers\OrganizationDelegationController;
 use App\Http\Controllers\OrganizationMfaController;
+use App\Http\Controllers\MainPortalDashboardController;
 use App\Http\Controllers\OrganizationUserController;
 use App\Http\Controllers\PermissionCatalogueController;
 use App\Http\Controllers\ProviderUserController;
@@ -53,6 +54,7 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('api/v1')->group(function (): void {
     Route::get('csrf', fn () => response()->json(['token' => csrf_token()])->header('Cache-Control', 'no-store'));
     Route::get('workspace-access', WorkspaceAccessController::class);
+    Route::get('main-portal-dashboard', MainPortalDashboardController::class);
     Route::post('authorization/shadow-comparison', ShadowComparisonController::class)->middleware('throttle:20,1,shadow-comparison');
     Route::get('authorization-context', AuthorizationContextController::class);
     Route::get('authenticator', [AuthenticatorController::class, 'show']);

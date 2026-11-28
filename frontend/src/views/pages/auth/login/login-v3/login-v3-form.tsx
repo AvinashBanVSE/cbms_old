@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
+import { useRouter } from 'next/navigation'
 
 import { EyeIcon, EyeOffIcon } from 'lucide-react'
 
@@ -12,6 +13,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/in
 type LoginStage = 'credentials' | 'authenticator_required' | 'authenticator_enrollment_required' | 'authenticated'
 
 const LoginV3Form = () => {
+  const router = useRouter()
   const [isVisible, setIsVisible] = useState(false)
   const [code, setCode] = useState('')
   const [identifier, setIdentifier] = useState('')
@@ -23,6 +25,16 @@ const LoginV3Form = () => {
   const [message, setMessage] = useState('')
   const [setupKey, setSetupKey] = useState('')
   const [enrollmentCode, setEnrollmentCode] = useState('')
+
+  // Post-login destination (§4.1): navigate to the authorized Main Portal Dashboard only once the
+  // backend has fully authenticated the session (login 204). The `authenticated` stage is reached
+  // exclusively from that branch — never from 202 (MFA required / enrollment), 429 (throttled) or
+  // 401 (failed credentials), so pending authenticator verification and enrollment never redirect.
+  useEffect(() => {
+    if (stage === 'authenticated') {
+      router.replace('/pages/main-portal-dashboard')
+    }
+  }, [stage, router])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
