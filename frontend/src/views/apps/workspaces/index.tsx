@@ -18,6 +18,7 @@ export function WorkspaceList({ kind }: { kind: keyof typeof configs }) {
   const config = configs[kind]
   const result = usePagedList<Row>(config.endpoint)
   const rows = result.rows ?? []
+
   return <div className='flex flex-col gap-6'>
     <div><h1 className='text-2xl font-semibold'>{config.title}</h1><p className='text-sm text-muted-foreground'>{config.description}</p></div>
     <Card><CardHeader><CardTitle>{rows.length} records</CardTitle></CardHeader><CardContent><State loading={result.loading} error={result.error} empty={!rows.length}><div className='overflow-x-auto'><table className='w-full text-sm'><thead><tr className='border-b text-left'>{config.columns.map(([, label]) => <th className='px-3 py-2 font-medium' key={label}>{label}</th>)}</tr></thead><tbody>{rows.map((row, index) => <tr className='border-b last:border-0' key={String(row.id ?? row.tenant_id ?? index)}>{config.columns.map(([field]) => <td className='px-3 py-3' key={field}>{String(row[field] ?? '—')}</td>)}</tr>)}</tbody></table></div></State></CardContent></Card>

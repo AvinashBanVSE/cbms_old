@@ -22,6 +22,7 @@ export type MenuSubItem = MenuLeafSubItem | MenuGroupSubItem
 export type MenuItem = {
   icon: IconName
   label: string
+
   /** The `workspace-access` `administration` key that gates this menu item's visibility. */
   workspace?: string
 } & (
