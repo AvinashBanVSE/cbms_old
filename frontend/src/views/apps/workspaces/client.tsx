@@ -21,6 +21,11 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, signa
   return data as T
 }
 
+// A malformed (non-array) payload must surface a controlled error, never a misleading empty-success.
+export function toArray<T>(value: unknown): T[] | null {
+  return Array.isArray(value) ? (value as T[]) : null
+}
+
 export function usePagedList<T>(path: string, revision = 0) {
   const [state, setState] = useState<{ key: string; rows: T[] | null; error?: string; next: string | null }>({ key: '', rows: null, next: null })
   const key = `${path}:${revision}`
