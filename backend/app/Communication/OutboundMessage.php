@@ -27,6 +27,16 @@ final class OutboundMessage
 
     public const PURPOSE_NOTIFICATION = 'notification';
 
+    /** Mobile-ownership verification code, carried only over the number's own channel. */
+    public const PURPOSE_MOBILE_VERIFICATION = 'mobile_verification';
+
+    public const PURPOSES = [
+        self::PURPOSE_OTP,
+        self::PURPOSE_TEMPORARY_PASSWORD,
+        self::PURPOSE_NOTIFICATION,
+        self::PURPOSE_MOBILE_VERIFICATION,
+    ];
+
     /**
      * @param  array<string, string>  $identifiers  Recipient handles keyed by channel
      *                                              ('email' => address, 'sms'/'whatsapp' => E.164).
@@ -41,7 +51,7 @@ final class OutboundMessage
         if (! in_array($this->channel, self::CHANNELS, true)) {
             throw new \InvalidArgumentException('Unsupported communication channel.');
         }
-        if (! in_array($this->purpose, [self::PURPOSE_OTP, self::PURPOSE_TEMPORARY_PASSWORD, self::PURPOSE_NOTIFICATION], true)) {
+        if (! in_array($this->purpose, self::PURPOSES, true)) {
             throw new \InvalidArgumentException('Unsupported communication purpose.');
         }
     }

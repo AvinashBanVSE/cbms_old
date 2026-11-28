@@ -89,6 +89,18 @@ final class CommunicationChannelTest extends TestCase
         $this->assertSame([OutboundMessage::CHANNEL_EMAIL], MessageDispatcher::allowedChannels(OutboundMessage::PURPOSE_TEMPORARY_PASSWORD));
     }
 
+    public function test_mobile_verification_is_limited_to_mobile_channels(): void
+    {
+        $this->verifyEmail();
+        $this->enableSms();
+        $this->enableWhatsapp();
+
+        $this->assertSame(
+            [OutboundMessage::CHANNEL_SMS, OutboundMessage::CHANNEL_WHATSAPP],
+            MessageDispatcher::allowedChannels(OutboundMessage::PURPOSE_MOBILE_VERIFICATION),
+        );
+    }
+
     public function test_otp_may_use_email_sms_and_whatsapp_when_enabled_and_verified(): void
     {
         $this->verifyEmail();

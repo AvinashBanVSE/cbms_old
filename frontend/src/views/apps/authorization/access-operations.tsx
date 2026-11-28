@@ -98,7 +98,7 @@ function BoundOperation({ binding, canExecute, busy, setBusy }: { binding: Acces
     try {
       const result = await api<AccessResponse>(path, 'POST', body)
 
-      setMessage(decision && result.status !== 'approved' ? approvalResult(result.status ?? 'unknown') : accessSubmissionResult(result))
+      setMessage(decision ? approvalResult(result.status ?? 'unknown') : accessSubmissionResult(result))
     } catch (error) { setFailure(error instanceof Error ? error.message : String(error)) }
     finally { refresh(); submitting.current = false; setBusy(false) }
   }

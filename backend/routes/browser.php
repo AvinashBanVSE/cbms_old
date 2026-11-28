@@ -27,6 +27,7 @@ use App\Http\Controllers\EntityRoleController;
 use App\Http\Controllers\GlobalBusinessSettingsController;
 use App\Http\Controllers\InstallationController;
 use App\Http\Controllers\LegalIdentityController;
+use App\Http\Controllers\MobileVerificationController;
 use App\Http\Controllers\ModuleAvailabilityController;
 use App\Http\Controllers\OrganizationAccessController;
 use App\Http\Controllers\OrganizationCredentialController;
@@ -62,6 +63,8 @@ Route::prefix('api/v1')->group(function (): void {
     Route::post('tenants/{tenant}/mfa-policy', [OrganizationMfaController::class, 'update'])->whereUuid('tenant');
     Route::get('me/login-identifiers', [UserLoginIdentifierController::class, 'show']);
     Route::put('me/login-identifiers', [UserLoginIdentifierController::class, 'update'])->middleware('throttle:5,1,login-identifier-update');
+    Route::post('me/mobile-verification/prepare', [MobileVerificationController::class, 'prepare'])->middleware('throttle:5,1,mobile-verification-prepare');
+    Route::post('me/mobile-verification/confirm', [MobileVerificationController::class, 'confirm'])->middleware('throttle:5,1,mobile-verification-confirm');
     Route::get('reserved-usernames', [ReservedUsernameController::class, 'index']);
     Route::post('reserved-usernames', [ReservedUsernameController::class, 'store'])->middleware('throttle:10,1,reserved-usernames');
     Route::delete('reserved-usernames/{username}', [ReservedUsernameController::class, 'destroy'])

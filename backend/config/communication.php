@@ -22,6 +22,19 @@ use App\Communication\OutboundMessage;
  */
 
 return [
+    /*
+     * Channel purpose scope. OTP may use any enabled+verified channel. Temporary
+     * Password stays email-only (3.15.4). Optional business notifications remain
+     * email-only: the per-event consent/sensitivity policy for SMS/WhatsApp is
+     * not established, so it is not invented. `mobile_verification` proves
+     * ownership of a mobile number, so it deliberately resolves ONLY on the
+     * number's own channel (SMS/WhatsApp): delivering the code to the mailbox
+     * would prove control of the inbox, not of the mobile, and would let an
+     * attacker mark an unowned number verified (the takeover DEC-2 warns about).
+     * Initial verification over SMS/WhatsApp therefore requires a connected
+     * mobile transport; isolated test transports exercise the flow in dev.
+     * Optional-notification routing remains a separate responsibility from delivery.
+     */
     'channels' => [
         OutboundMessage::CHANNEL_EMAIL => [
             'enabled' => true,
@@ -32,13 +45,13 @@ return [
             'enabled' => (bool) env('COMM_SMS_ENABLED', false),
             'transport' => 'sms',
             'provider' => env('COMM_SMS_PROVIDER'),
-            'purpose' => ['otp'],
+            'purpose' => ['otp', 'mobile_verification'],
         ],
         OutboundMessage::CHANNEL_WHATSAPP => [
             'enabled' => (bool) env('COMM_WHATSAPP_ENABLED', false),
             'transport' => 'whatsapp',
             'provider' => env('COMM_WHATSAPP_PROVIDER'),
-            'purpose' => ['otp'],
+            'purpose' => ['otp', 'mobile_verification'],
         ],
     ],
 
