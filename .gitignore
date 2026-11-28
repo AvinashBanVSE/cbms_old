@@ -1,4 +1,6 @@
 /.openhands/
+.agent_tmp/
+.agents_tmp/
 CBM-Foundation-Stages-4-to-7-Handoff.md
 *.sqlite
 *.sqlite-shm

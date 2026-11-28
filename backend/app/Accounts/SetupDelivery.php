@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Accounts;
 
 use App\Communication\ApprovedEmail;
+use App\Communication\MessageDispatcher;
+use App\Communication\OutboundMessage;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -28,15 +30,51 @@ final class SetupDelivery
             || ! self::matches($otp, $account->otp_hash, $account->otp_expires_at)) {
             return false;
         }
-        $body = ["Your CBM User Code is {$code}. Open the CBM Portal and select Set up account."];
+
+        // A Temporary Password is email-only (Master Decisions 3.15.4), so any delivery
+        // that carries one — including the "both" mode — must stay on the email channel.
         if ($temporary !== null) {
-            $body[] = "Temporary password: {$temporary}";
-        }
-        if ($otp !== null) {
-            $body[] = "One-time code: {$otp}";
+            $body = ["Your CBM User Code is {$code}. Open the CBM Portal and select Set up account.", "Temporary password: {$temporary}"];
+            if ($otp !== null) {
+                $body[] = "One-time code: {$otp}";
+            }
+
+            return ApprovedEmail::send($account->email, 'CBM account setup', implode("\n", $body));
         }
 
-        return ApprovedEmail::send($account->email, 'CBM account setup', implode("\n", $body));
+        // OTP-only: deliver through any enabled+verified channel the account can receive.
+        $handles = self::handles($account);
+        $channel = MessageDispatcher::resolveChannel(OutboundMessage::PURPOSE_OTP, $handles);
+        if ($channel === null) {
+            return false;
+        }
+
+        return MessageDispatcher::dispatch(new OutboundMessage(
+            $channel,
+            OutboundMessage::PURPOSE_OTP,
+            $handles,
+            'CBM account setup',
+            "Your CBM User Code is {$code}. Open the CBM Portal and select Set up account.\nOne-time code: {$otp}",
+        ));
+    }
+
+    /** Recipient handles keyed by channel; only present, well-formed values are offered. */
+    private static function handles(object $account): array
+    {
+        $handles = [];
+        if (is_string($account->email ?? null) && $account->email !== '') {
+            $handles[OutboundMessage::CHANNEL_EMAIL] = $account->email;
+        }
+        $mobile = $account->mobile_number ?? null;
+        if (is_string($mobile) && preg_match('/^\d{10}$/', $mobile) === 1) {
+            // CBM is India-only (Master Decisions 6B.2): a stored 10-digit national
+            // number is presented to transports as a verified +91 E.164 handle.
+            $e164 = '+91'.$mobile;
+            $handles[OutboundMessage::CHANNEL_SMS] = $e164;
+            $handles[OutboundMessage::CHANNEL_WHATSAPP] = $e164;
+        }
+
+        return $handles;
     }
 
     private static function recipient(string $scope, string $code, bool $provider): ?object
@@ -50,7 +88,7 @@ final class SetupDelivery
             ->where('account.'.$column, $scope)->where('users.code', $code)
             ->where(fn (Builder $eligible) => AccountRecovery::eligibleSetup($eligible, $provider));
 
-        return $query->first(['users.email', 'setup.temporary_hash', 'setup.temporary_expires_at', 'setup.otp_hash', 'setup.otp_expires_at']);
+        return $query->first(['users.email', 'users.mobile_number', 'setup.temporary_hash', 'setup.temporary_expires_at', 'setup.otp_hash', 'setup.otp_expires_at']);
     }
 
     private static function matches(?string $proof, ?string $hash, ?string $expiresAt): bool

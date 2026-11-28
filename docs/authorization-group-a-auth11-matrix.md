@@ -122,9 +122,27 @@ The following 22 persisted permission-resource identifiers are classified indivi
 
 ### AUTH-11 result and decision dependency
 
-AUTH-11 is **decision-dependent, not formally closed**. The implementation and evidence for the existing mapping binding are complete. However, the approved documents do not explicitly enumerate whether any of the other 21 resource families must have individual record-level bindings. The proposal “only resources whose approved semantics require individual server-owned record context receive record bindings” is not treated as approved architecture here.
+**Resolved — decision recorded.** The project owner has issued the authoritative **Record-level Authorization Policy**, reproduced verbatim below, which now governs AUTH-11. Its substance was already deterministically established by the existing approved architecture (Master Decisions §7.10 "Authorization checks", §9.5 "Action-oriented permission types", and the authorized development plan §3/§6), so this is recorded as **Resolved by Existing Approved Architecture, confirmed by explicit project-owner instruction**. It is not a newly invented approval, and no approved architectural concept was changed.
 
-Precise decision request: for each of the 21 rows marked Not Applicable, approve or reject individual record-level authorization semantics for that resource family. Until that decision exists, no additional binding should be invented and AUTH-11 must remain Pending in the AUTH register. This preserves fail-closed behavior and does not weaken the existing mapping binding.
+> Individual record-level authorization bindings shall be implemented only for resources whose approved authorization semantics explicitly require independent authorization against a specific server-owned record.
+>
+> The existence of a database record, row identifier, or foreign key alone shall not constitute a requirement for an independent record-level authorization binding.
+>
+> Entity, account, relationship, configuration, governance, workflow, and other contextual authorization shall continue to use their existing authoritative mechanisms.
+>
+> Exact target validation, ownership, Business Entity isolation, scope enforcement, contextual restrictions, Direct Deny, and applicable approval requirements shall remain mandatory regardless of whether an additional record-level binding exists.
+>
+> For the current approved Foundation scope, retain the existing record-level binding for Distributor–Shop Mapping. Do not introduce additional generic record-level bindings for the other 21 classified resource families without an explicitly approved requirement.
+>
+> Unsupported, invalid, missing, foreign, or unauthorized record targets must fail closed.
+>
+> All record-level authorization must remain integrated with the existing centralized authorization architecture and Single Source of Truth.
+
+**Effect on the 21 rows marked Not Applicable:** they require **no individual decision request**. The "record-binding not applicable" classification for each is an application of the approved general rule (the existence of a database row is not itself a record-binding requirement), not a pending project-owner question. No additional generic record binding may be added for those families without an explicitly approved requirement, and the existing Distributor–Shop Mapping binding is retained.
+
+**Central binding facts (unchanged and compliant):** `RecordTargets::MAPPING_ACTIONS` contains exactly the six existing-record mapping actions (`verify`, `confirm`, `end`, `reject`, `withdraw`, `history.view`); `EffectiveGrants::forPrincipals` applies `RecordTargets::constrain`; `RestrictionChanges` uses `RecordTargets::exists` before accepting a record-scoped exception; `CustomerBusinessAccess` and `TrustedMappingContext` enforce exact endpoint participation and live relationship state; non-UUID/malformed/foreign/deleted/missing targets fail closed (`whereRaw('1 = 0')`; `exists()` returns `false`).
+
+**AUTH-11 status:** the approved requirement is implemented for the mapping resource and fails closed elsewhere; remaining work is verification only. The former per-resource decision request is withdrawn as resolved by existing approved architecture plus the owner's recorded policy.
 
 ## Protected security tests
 

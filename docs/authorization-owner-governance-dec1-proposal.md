@@ -49,3 +49,25 @@ The current designated Owner may replace itself or another Owner. This is the hi
 For Organization and Sub-Portal entities, select the authority permitted to designate and replace `business_owner_accounts` bindings: Main Portal only, governing parent/provider with independent review, or another explicitly defined authority. Confirm that Distributor and Shop entities do not receive a new Owner Account concept unless separately approved.
 
 Until this decision is recorded, the current safe implementation remains: interactive console-only binding, exact replacement proof, no self-service designation, no Owner termination without replacement, and preserved Main Portal console recovery.
+
+---
+
+## Recovery reconciliation (authorized documentation update)
+
+This proposal is retained for provenance. The architectural decision recovery pass established that **most questions in the matrix above are already answered by the approved Master Decisions and are not open**:
+
+| DEC-1 question | Authoritative answer (existing approved decision) | Classification |
+|---|---|---|
+| Legal Ownership vs System Owner Account vs User account | Master Decisions §3.8 "An owner… is not the same thing as a User account"; §3.8.1 "Owner ID is not a login credential or User ID"; §4.3 "Ownership is independent of authority"; §20.5 worked example | PREVIOUSLY APPROVED — EXPLICIT |
+| Distributor/Shop ownership | §3.9, §3.10, §3.12, §20.1–20.3: Distributor/Shop Owner-ID set equals the Parent Organization's; "the Organization entity itself is not the legal Owner" | PREVIOUSLY APPROVED — EXPLICIT |
+| Independent Owner-Account concept for Distributor/Shop | No such designation concept exists in the approved structure; ownership is via Ownership Links against the Organization Owner-ID set | RESOLVED BY EXISTING APPROVED ARCHITECTURE |
+| Hierarchical recovery jurisdiction | §15.9: "The Organization Owner may recover Organization and its structural Distributor/Shop accounts… An associated Sub-Portal's authorized actor may recover the Organization Owner; Main Portal's authorized actor may recover that Owner directly… No fixed role name confers this authority." | PREVIOUSLY APPROVED — EXPLICIT |
+| Main Portal Owner recovery mechanism | §15.9: "exclusively through an internal command executed from the authorized VPS console. No web, REST, desktop/mobile recovery route… is permitted for that account." | PREVIOUSLY APPROVED — EXPLICIT |
+| Lockout protection / viable recovery path | §15.9 "Preserve a viable administrative/recovery path without requiring a compromised account to remain active."; §15.10 termination effects; D3 emergency restriction/restoration | PREVIOUSLY APPROVED — EXPLICIT |
+| Identity-verification attestation | §15.9: "The application must not impose or track an identity-verification method, documents, workflow, verification status or attestation." | PREVIOUSLY APPROVED — EXPLICIT |
+
+### Narrow remaining open item (only one)
+
+**Console Owner-Account designation/replacement operator.** §15.9 fixes the *recovery* authority by role-relationship and constrains Main Portal Owner recovery to the VPS console. It does **not** explicitly name the operating actor permitted to run the already-approved interactive `business_owner_accounts` bind/replace command outside maintenance, nor does it establish that console-only handling applies to designation/replacement of every other Owner Account. This is a narrow **PARTIALLY DECIDED** implementation detail — not an undecided ownership hierarchy.
+
+Options 2 and 3 in this proposal (parent/provider-delegated designation; local Owner self-service) would introduce a governance hierarchy absent from §15.9 and are **not approved**; they must not be adopted without explicit project-owner approval. Option 1 (console under Main Portal maintenance authority) is the only option consistent with §15.9. Until the operator is established, the existing safe implementation is preserved unchanged. No Owner-Account concept is introduced for Distributor or Shop.

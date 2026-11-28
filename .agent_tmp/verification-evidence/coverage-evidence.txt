@@ -1,7 +1,0 @@
-Frontend coverage evidence (captured pre-cleanup; regenerated artifact)
-Source: frontend/coverage-frontend/coverage-summary.json (vitest coverage-v8)
-  lines: 1262/5683 = 22.2%
-  statements: 1262/5683 = 22.2%
-  functions: 172/262 = 65.64%
-  branches: 543/742 = 73.18%
-  files_analyzed: 68

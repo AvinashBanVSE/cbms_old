@@ -230,7 +230,15 @@ final class BusinessNotifications
             $status = 'failed';
             try {
                 // Fixed generic text, no target identity, links, credentials or untrusted content.
-                $status = ApprovedEmail::send($item->email, 'CBM business notification', self::EVENTS[$item->event].'. Open the CBM Portal to review information available to your account.') ? 'sent' : 'failed';
+                // Routing through the dispatcher keeps the no-URL/link ban centrally enforced.
+                $sent = MessageDispatcher::dispatch(new OutboundMessage(
+                    OutboundMessage::CHANNEL_EMAIL,
+                    OutboundMessage::PURPOSE_NOTIFICATION,
+                    [OutboundMessage::CHANNEL_EMAIL => $item->email],
+                    'CBM business notification',
+                    self::EVENTS[$item->event].'. Open the CBM Portal to review information available to your account.',
+                ));
+                $status = $sent ? 'sent' : 'failed';
             } catch (Throwable) {
                 // No transport exception text (may contain recipient or transport secrets).
             }

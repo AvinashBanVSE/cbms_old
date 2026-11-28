@@ -38,7 +38,11 @@ This is the authoritative event-to-producer evidence matrix for the currently re
 
 ## Remaining Group D limitations
 
-Only email is implemented. SMS and WhatsApp transport, provider selection, credential ownership, retry policy, ambiguous-delivery policy, and provider idempotency remain decision-dependent under DEC-2. The 21 current events have source producers and focused regression evidence; broader full-application notification and delivery acceptance remains part of Group D/F final verification.
+**Channel approval status (corrected).** Email, SMS, and WhatsApp are all *previously approved* channels (Master Decisions §3.15.3, §4.11 B1). SMS/WhatsApp are **not** decision-dependent as channels. The shared multi-channel infrastructure is now implemented: `config/communication.php` declares each channel's enabled/verified/purpose state, `App\Communication\OutboundMessage` carries the channel+purpose contract, and `App\Communication\MessageDispatcher` centrally resolves channel eligibility and enforces the platform-wide no-URL/no-link rule (§3.15.6/§4.11). OTP-only flows route through `MessageDispatcher::resolveChannel` so an OTP may reach an account over any enabled+verified channel it can receive (including a verified +91 E.164 mobile via `SetupDelivery::handles`); Temporary Password delivery stays email-only (§3.15.4); optional notification deliveries continue to route through `BusinessNotifications::deliverPending` into the dispatcher on the email channel (Authentication proofs/credential establishment remain a separate responsibility from optional notifications, §4.11 B1).
+
+What genuinely remains unresolved for SMS/WhatsApp is **operational, not architectural**: provider selection, credential ownership/rotation, retry policy, ambiguous-delivery policy, and provider idempotency. These are tracked in the consolidated DEC-2 open-items list and do not block email-path delivery or the multi-channel dispatch framework, both of which are implemented and tested (`tests/Feature/CommunicationChannelTest.php`, 19 tests).
+
+The 21 current events have source producers and focused regression evidence; broader full-application notification and delivery acceptance remains part of Group D/F final verification.
 
 ## Decision-independent acceptance update
 
