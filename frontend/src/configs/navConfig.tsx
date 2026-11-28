@@ -45,9 +45,7 @@ export type NavItem = {
  *
  * This replaces the template demo navigation. Entries carrying a `workspace` key are gated by the
  * matching `workspace-access` `administration` capability (§5) so unauthorized features are hidden;
- * visibility is presentation only and the backend still authorizes every route. Only features with
- * existing CBMS implementations are listed here (no dead links / placeholders). Capabilities whose
- * frontend surface is part of M5–M8 are intentionally omitted until those pages land.
+ * visibility is presentation only and the backend still authorizes every route.
  */
 export const navItems: NavItem[] = [
   {
@@ -57,7 +55,14 @@ export const navItems: NavItem[] = [
         icon: 'LayoutDashboard',
         label: 'Dashboard',
         href: '/pages/main-portal-dashboard'
-      }
+      },
+      { icon: 'ServerCog', label: 'Service Catalogue', href: '/apps/service-catalogue', workspace: 'services' },
+      { icon: 'Building2', label: 'Business Structure', href: '/apps/business-structure', workspace: 'businesses' },
+      { icon: 'Fingerprint', label: 'Identity Verification', href: '/apps/identity-verification', workspace: 'identities' },
+      { icon: 'BadgeDollarSign', label: 'Commercial', href: '/apps/commercial', workspace: 'commercial' },
+      { icon: 'UsersRound', label: 'Provider Users', href: '/apps/provider-users', workspace: 'provider_users' },
+      { icon: 'ScrollText', label: 'Audit Trail', href: '/apps/audit-trail', workspace: 'audit' },
+      { icon: 'Settings2', label: 'Global Business Settings', href: '/apps/global-business-settings', workspace: 'business_settings' }
     ]
   },
   {

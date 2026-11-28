@@ -1,0 +1,3 @@
+'use client'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+export default function IdentityVerificationPage() { return <div className='flex flex-col gap-6'><div><h1 className='text-2xl font-semibold'>Identity Verification</h1><p className='text-sm text-muted-foreground'>Create and verify legal identities through the authorized business workflows.</p></div><Card><CardHeader><CardTitle>Verification actions</CardTitle></CardHeader><CardContent><p className='text-sm text-muted-foreground'>Identity verification is initiated from a business record. Select a business in Business Structure to continue.</p></CardContent></Card></div> }
