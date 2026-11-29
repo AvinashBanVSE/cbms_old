@@ -22,6 +22,10 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push })
 }))
 
+vi.mock('@/contexts/sessionContext', () => ({
+  useSession: () => ({ hasAdministration: () => true })
+}))
+
 describe('CommandMenu', () => {
   beforeEach(() => {
     push.mockReset()
@@ -35,8 +39,8 @@ describe('CommandMenu', () => {
     await user.click(screen.getByRole('button', { name: 'Search' }))
 
     expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(screen.getByText('Mail - App')).toBeInTheDocument()
-    expect(screen.getByText('Pricing - Page')).toBeInTheDocument()
+    expect(screen.getByText('Main Portal Dashboard')).toBeInTheDocument()
+    expect(screen.getByText('Business Entities')).toBeInTheDocument()
   })
 
   it('routes a selected suggestion and closes the palette', async () => {
@@ -44,24 +48,24 @@ describe('CommandMenu', () => {
 
     render(<CommandMenu />)
     await user.click(screen.getByRole('button', { name: 'Search' }))
-    await user.click(screen.getByText('Contact - App'))
+    await user.click(screen.getByText('Business Entities'))
 
-    expect(push).toHaveBeenCalledWith('/apps/contact')
+    expect(push).toHaveBeenCalledWith('/apps/business-structure')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('filters search data and routes matching results', async () => {
+  it('filters authorized destinations and routes matching results', async () => {
     const user = userEvent.setup()
 
     render(<CommandMenu />)
     await user.click(screen.getByRole('button', { name: 'Search' }))
-    await user.type(screen.getByPlaceholderText('Type a command or search...'), 'finance')
+    await user.type(screen.getByPlaceholderText('Type a command or search...'), 'business')
 
-    expect(screen.getByText('Finance Dashboard')).toBeInTheDocument()
-    expect(screen.queryByText('Mail - App')).not.toBeInTheDocument()
-    await user.click(screen.getByText('Finance Dashboard'))
+    expect(screen.getByText('Business Entities')).toBeInTheDocument()
+    expect(screen.queryByText('Main Portal Dashboard')).not.toBeInTheDocument()
+    await user.click(screen.getByText('Business Entities'))
 
-    expect(push).toHaveBeenCalledWith('/dashboard/finance')
+    expect(push).toHaveBeenCalledWith('/apps/business-structure')
   })
 
   it('toggles with the keyboard shortcut outside editable controls', () => {

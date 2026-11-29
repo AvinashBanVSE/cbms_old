@@ -15,8 +15,8 @@ import { NotificationSettings } from './notification-settings'
 type Role = { id: string; name: string; version: number; archived: boolean; actions: string[]; grant_actions: string[] }
 type Catalogue = { data: string[]; removable: string[]; can_set_grant_limits: boolean; labels: Record<string, string>; inactive: string[] }
 
-export function LiveRolesApp() {
-  const [entity, setEntity] = useState<Entity | null>(null)
+export function LiveRolesApp({ initialEntity }: { initialEntity?: Entity } = {}) {
+  const [entity, setEntity] = useState<Entity | null>(initialEntity ?? null)
   const [busy, setBusy] = useState(false)
 
   return <div className='space-y-4'><Card><CardHeader><CardTitle>Entity roles</CardTitle></CardHeader><CardContent className='space-y-4'><EntityPicker value={entity} onChange={setEntity} disabled={busy} />{entity && <RoleEditor key={entity.id} entity={entity} busy={busy} setBusy={setBusy} />}</CardContent></Card><LocalApprovalPolicies /><NotificationSettings /><Card><CardContent className='space-y-4'><AccessOperations /></CardContent></Card></div>

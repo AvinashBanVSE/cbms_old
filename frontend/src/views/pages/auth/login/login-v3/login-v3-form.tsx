@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState, type FormEvent } from 'react'
+
 import { useRouter } from 'next/navigation'
 
 import { EyeIcon, EyeOffIcon } from 'lucide-react'
@@ -9,11 +10,13 @@ import { Button } from '@/components/ui/button'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
+import { useSession } from '@/contexts/sessionContext'
 
 type LoginStage = 'credentials' | 'authenticator_required' | 'authenticator_enrollment_required' | 'authenticated'
 
 const LoginV3Form = () => {
   const router = useRouter()
+  const { refresh } = useSession()
   const [isVisible, setIsVisible] = useState(false)
   const [code, setCode] = useState('')
   const [identifier, setIdentifier] = useState('')
@@ -30,11 +33,23 @@ const LoginV3Form = () => {
   // backend has fully authenticated the session (login 204). The `authenticated` stage is reached
   // exclusively from that branch — never from 202 (MFA required / enrollment), 429 (throttled) or
   // 401 (failed credentials), so pending authenticator verification and enrollment never redirect.
+  // The session context is re-read before navigating so the protected layout's AuthGate sees the
+  // freshly established session instead of its pre-login unauthenticated state.
   useEffect(() => {
-    if (stage === 'authenticated') {
-      router.replace('/pages/main-portal-dashboard')
+    if (stage !== 'authenticated') return
+
+    let active = true
+
+    void (async () => {
+      await refresh()
+
+      if (active) router.replace('/pages/main-portal-dashboard')
+    })()
+
+    return () => {
+      active = false
     }
-  }, [stage, router])
+  }, [stage, refresh, router])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()

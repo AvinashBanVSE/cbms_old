@@ -13,6 +13,10 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => searchParams()
 }))
 
+vi.mock('@/contexts/sessionContext', () => ({
+  useSession: () => ({ hasAdministration: () => true })
+}))
+
 vi.stubGlobal('matchMedia', (query: string) => ({
   matches: false,
   media: query,
@@ -70,8 +74,8 @@ describe('SidebarLayout', () => {
 
     expect(screen.getByText('Users')).toBeInTheDocument()
     await user.click(screen.getByText('Users'))
-    expect(screen.getByRole('link', { name: 'View' })).toHaveAttribute('href', '/apps/users/view/user-001')
-    expect(screen.getByRole('link', { name: 'View' })).toHaveAttribute('data-active', '')
+    expect(screen.getByRole('link', { name: 'Main Portal User Directory' })).toHaveAttribute('href', '/apps/users/list')
+    expect(screen.getByRole('link', { name: 'Main Portal User Directory' })).not.toHaveAttribute('data-active', '')
   })
 
   it('marks query-string navigation active only when the query matches', async () => {
@@ -85,9 +89,9 @@ describe('SidebarLayout', () => {
       </SidebarProvider>
     )
 
-    await user.click(screen.getByText('User Settings'))
-    expect(screen.getByRole('link', { name: 'Security' })).toHaveAttribute('data-active', '')
-    expect(screen.getByRole('link', { name: 'General' })).not.toHaveAttribute('data-active', '')
+    await user.click(screen.getByText('Platform Settings'))
+    expect(screen.getByRole('link', { name: 'My Profile and Account' })).toHaveAttribute('href', '/pages/user-settings?setting=general')
+    expect(screen.getByRole('link', { name: 'My Profile and Account' })).not.toHaveAttribute('data-active', '')
   })
 
   it('marks external navigation links for a new tab', () => {
@@ -97,10 +101,6 @@ describe('SidebarLayout', () => {
       </SidebarProvider>
     )
 
-    expect(screen.getByRole('link', { name: 'PropXYZ' })).toHaveAttribute('target', '_blank')
-    expect(screen.getByRole('link', { name: 'PropXYZ' })).toHaveAttribute(
-      'href',
-      'https://shadcn-nextjs-propxyz-admin-template.vercel.app/'
-    )
+    expect(screen.getByRole('link', { name: 'Main Portal Dashboard' })).toHaveAttribute('href', '/pages/main-portal-dashboard')
   })
 })

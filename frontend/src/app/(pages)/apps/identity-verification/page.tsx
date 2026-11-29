@@ -1,7 +1,9 @@
 'use client'
 
-import type { FormEvent} from 'react';
+import type { FormEvent } from 'react'
 import { useState } from 'react'
+
+import { useSearchParams } from 'next/navigation'
 
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -9,6 +11,8 @@ import { Input } from '@/components/ui/input'
 import { api } from '@/views/apps/workspaces/client'
 
 export default function IdentityVerificationPage() {
+  const params = useSearchParams()
+  const business = params.get('business')
   const [legalName, setLegalName] = useState('')
   const [evidenceReference, setEvidenceReference] = useState('')
   const [evidenceReviewed, setEvidenceReviewed] = useState(false)
@@ -23,8 +27,13 @@ export default function IdentityVerificationPage() {
     setError('')
 
     try {
-      await api('legal-identities', 'POST', { legal_name: legalName, evidence_reference: evidenceReference, evidence_reviewed: evidenceReviewed })
-      setMessage('Legal identity submitted successfully.')
+      const identity = await api<{ id?: string }>('legal-identities', 'POST', { legal_name: legalName, evidence_reference: evidenceReference, evidence_reviewed: evidenceReviewed })
+
+      if (business && identity.id) {
+        await api(`businesses/${encodeURIComponent(business)}/legal-identity`, 'POST', { legal_identity_id: identity.id })
+      }
+
+      setMessage(business ? 'Legal identity verified and attached to the selected Business Entity.' : 'Legal identity submitted successfully.')
       setLegalName('')
       setEvidenceReference('')
       setEvidenceReviewed(false)

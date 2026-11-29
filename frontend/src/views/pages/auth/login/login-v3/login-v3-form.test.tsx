@@ -5,6 +5,14 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 import LoginV3Form from './login-v3-form'
 
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() })
+}))
+
+vi.mock('@/contexts/sessionContext', () => ({
+  useSession: () => ({ refresh: vi.fn(async () => {}) })
+}))
+
 function mockJson(body: unknown, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: vi.fn().mockResolvedValue(body) }
 }

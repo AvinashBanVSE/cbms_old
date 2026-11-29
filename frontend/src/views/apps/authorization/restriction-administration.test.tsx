@@ -191,6 +191,7 @@ describe('RestrictionAdministration', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: 'Manage' }))
     const future = new Date(Date.now() + 60 * 60 * 1000)
+
     // Derive the time components from `future` (not a fixed clock time) so the stamp is always
     // genuinely ahead of Date.now(), which futureExpiry() correctly enforces.
     const pad = (n: number) => String(n).padStart(2, '0')

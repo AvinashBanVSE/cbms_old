@@ -3,6 +3,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   basePath: process.env.BASEPATH ?? '',
   reactStrictMode: true,
+  allowedDevOrigins: ['127.0.0.1', 'localhost'],
   pageExtensions: ['js', 'jsx', 'ts', 'tsx'],
   rewrites: async () => [{
     source: '/api/:path*',

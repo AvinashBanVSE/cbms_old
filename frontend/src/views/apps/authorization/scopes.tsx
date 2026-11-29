@@ -14,9 +14,9 @@ import { approvalResult } from './approval-contract'
 type ScopeData = { profile: ScopeProfile; eligible_entities: Entity[]; can_assign_future: boolean }
 type Change = { id: string; user_code: string; requester_code: string; payload: ScopeProfile & { reason: string }; stage: number; stage_count: number; expires_at: string | null; can_decide: boolean }
 
-export function LiveScopesApp() {
-  const [input, setInput] = useState('')
-  const [code, setCode] = useState('')
+export function LiveScopesApp({ initialCode }: { initialCode?: string } = {}) {
+  const [input, setInput] = useState(initialCode ?? '')
+  const [code, setCode] = useState(initialCode ?? '')
   const [revision, setRevision] = useState(0)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')

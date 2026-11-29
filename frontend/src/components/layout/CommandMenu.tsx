@@ -1,13 +1,13 @@
 'use client'
 
 // React Imports
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
 // Next Imports
 import { useRouter } from 'next/navigation'
 
 // Third-party Imports
-import { CircleQuestionMarkIcon, ContactIcon, DollarSignIcon, MailIcon, SearchIcon, TrendingUpIcon } from 'lucide-react'
+import { SearchIcon } from 'lucide-react'
 
 // Component Imports
 import { Button } from '@/components/ui/button'
@@ -18,14 +18,18 @@ import {
   CommandGroup,
   CommandInput,
   CommandItem,
-  CommandList,
-  CommandSeparator,
-  CommandShortcut
+  CommandList
 } from '@/components/ui/command'
 import { Kbd } from '@/components/ui/kbd'
 
-// Data Imports
-import { searchData } from '@/assets/data/search'
+// Config Imports
+import { navItems } from '@/configs/navConfig'
+import { useSession } from '@/contexts/sessionContext'
+import type { MenuGroupSubItem, MenuSubItem } from '@/configs/navConfig'
+
+type CommandItem = { label: string; href: string; workspace?: string }
+
+const isGroup = (item: MenuSubItem): item is MenuGroupSubItem => 'childItems' in item
 
 const CommandMenu = () => {
   // States
@@ -34,6 +38,20 @@ const CommandMenu = () => {
 
   // Hooks
   const router = useRouter()
+  const { hasAdministration } = useSession()
+
+  const commandItems = useMemo<CommandItem[]>(() => navItems.flatMap(group => group.items.flatMap(item => {
+    if (item.workspace && !hasAdministration(item.workspace)) return []
+    if (!item.childItems) return [{ label: item.label, href: item.href }]
+
+    const firstDestination = item.childItems.find((subItem): subItem is Exclude<MenuSubItem, MenuGroupSubItem> => !isGroup(subItem))
+
+    return [{ label: item.label, href: firstDestination?.href ?? '#' }, ...item.childItems.flatMap((subItem): CommandItem[] => {
+      if (isGroup(subItem)) return subItem.childItems.map(leaf => ({ label: `${item.label} · ${leaf.label}`, href: leaf.href, workspace: leaf.workspace }))
+
+      return [{ label: `${item.label} · ${subItem.label}`, href: subItem.href, workspace: subItem.workspace }]
+    }).filter(entry => !entry.workspace || hasAdministration(entry.workspace))]
+  })), [hasAdministration])
 
   const runCommand = useCallback((command: () => unknown) => {
     setOpen(false)
@@ -109,57 +127,14 @@ const CommandMenu = () => {
           <CommandInput placeholder='Type a command or search...' value={search} onValueChange={setSearch} />
           <CommandList>
             <CommandEmpty>No results found.</CommandEmpty>
-            {search ? (
-              searchData.map((searchGroup, index) => (
-                <Fragment key={index}>
-                  <CommandGroup heading={searchGroup.title}>
-                    {searchGroup.data.map((item, i) => (
-                      <CommandItem
-                        key={i}
-                        keywords={item.tags}
-                        onSelect={() =>
-                          runCommand(() => {
-                            if (item.openInNewTab) {
-                              window.open(item.href, '_blank', 'noopener,noreferrer')
-                            } else {
-                              router.push(item.href)
-                            }
-                          })
-                        }
-                      >
-                        <item.icon />
-                        <span>{item.name}</span>
-                        {item.shortcut && <CommandShortcut>{item.shortcut}</CommandShortcut>}
-                      </CommandItem>
-                    ))}
-                  </CommandGroup>
-                  {index !== searchData.length - 1 && <CommandSeparator />}
-                </Fragment>
-              ))
-            ) : (
-              <CommandGroup heading='Suggestions'>
-                <CommandItem onSelect={() => runCommand(() => router.push('/apps/mail'))}>
-                  <MailIcon />
-                  <span>Mail - App</span>
+            <CommandGroup heading='Authorized CBMS destinations'>
+              {commandItems.map(item => (
+                <CommandItem value={item.label} key={item.href + item.label} onSelect={() => runCommand(() => router.push(item.href))}>
+                  <SearchIcon />
+                  <span>{item.label}</span>
                 </CommandItem>
-                <CommandItem onSelect={() => runCommand(() => router.push('/apps/contact'))}>
-                  <ContactIcon />
-                  <span>Contact - App</span>
-                </CommandItem>
-                <CommandItem onSelect={() => runCommand(() => router.push('/dashboard/sales'))}>
-                  <TrendingUpIcon />
-                  <span>Sales - Dashboard</span>
-                </CommandItem>
-                <CommandItem onSelect={() => runCommand(() => router.push('/pages/pricing'))}>
-                  <DollarSignIcon />
-                  <span>Pricing - Page</span>
-                </CommandItem>
-                <CommandItem onSelect={() => runCommand(() => router.push('/pages/faq'))}>
-                  <CircleQuestionMarkIcon />
-                  <span>FAQ - Page</span>
-                </CommandItem>
-              </CommandGroup>
-            )}
+              ))}
+            </CommandGroup>
           </CommandList>
         </Command>
       </CommandDialog>

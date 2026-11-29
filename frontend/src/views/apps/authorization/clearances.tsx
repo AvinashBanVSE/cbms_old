@@ -25,9 +25,9 @@ function malformedAlert(value: unknown) {
   return value !== undefined && !Array.isArray(value)
 }
 
-export function LiveClearancesApp() {
+export function LiveClearancesApp({ initialEntity }: { initialEntity?: Entity } = {}) {
   const [source, setSource] = useState<ClearanceSource>('user')
-  const [entity, setEntity] = useState<Entity | null>(null)
+  const [entity, setEntity] = useState<Entity | null>(initialEntity ?? null)
   const [busy, setBusy] = useState(false)
 
   return <Card>

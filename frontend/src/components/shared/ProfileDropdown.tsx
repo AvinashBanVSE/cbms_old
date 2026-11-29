@@ -2,7 +2,7 @@
 import { useRouter } from 'next/navigation'
 
 // Third-party Imports
-import { LogOutIcon } from 'lucide-react'
+import { KeyRoundIcon, LogOutIcon, UserIcon } from 'lucide-react'
 
 // Component Imports
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
@@ -61,6 +61,14 @@ const ProfileDropdown = () => {
         <DropdownMenuSeparator />
 
         <DropdownMenuGroup>
+          <DropdownMenuItem onClick={() => router.push('/pages/user-settings?setting=general')}>
+            <UserIcon />
+            <span>My Profile</span>
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => router.push('/pages/user-settings?setting=security')}>
+            <KeyRoundIcon />
+            <span>Account Security</span>
+          </DropdownMenuItem>
           <DropdownMenuItem variant='destructive' onClick={() => void handleLogout()}>
             <LogOutIcon />
             <span>Sign out</span>

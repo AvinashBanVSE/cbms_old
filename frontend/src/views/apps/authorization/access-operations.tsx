@@ -8,8 +8,8 @@ import { api, EntityPicker, Pager, usePage, toArray } from './client'
 import type { Entity, Page } from './client'
 import { accessPolicyOperations } from './catalogue-contract'
 import { approvalResult } from './approval-contract'
-import { accessActionTargetPath, accessActionUsersPath, accessActionPermissionsPath, permissionNames, accessDecisionPath, accessPaths, accessSubmissionResult, delegationListPath, delegationRevocationPath } from './access-operation-contract'
-import type { AccessBinding, AccessPolicyOperation, AccessRequest, AccessResponse, AccountState, DirectAccess, RevocableDelegation, AccessPermissionCatalogue } from './access-operation-contract'
+import { accessActionTargetPath, accessActionUsersPath, accessActionPermissionsPath, credentialPolicyPath, credentialReissuePath, permissionNames, accessDecisionPath, accessPaths, accessSubmissionResult, delegationListPath, delegationRevocationPath } from './access-operation-contract'
+import type { AccessBinding, AccessPolicyOperation, AccessRequest, AccessResponse, AccountState, DirectAccess, RevocableDelegation, AccessPermissionCatalogue, CredentialPolicy } from './access-operation-contract'
 
 // Runtime guard: the delegation list is an authoritative array contract; a malformed payload must
 // render a controlled empty state rather than crash the delegation panel.
@@ -21,10 +21,10 @@ function malformedAlert(value: unknown) {
   return value !== undefined && !Array.isArray(value)
 }
 
-export function AccessOperations() {
+export function AccessOperations({ initialEntity }: { initialEntity?: Entity }) {
   const [operation, setOperation] = useState<AccessPolicyOperation>('account_provision')
   const [code, setCode] = useState('')
-  const [selected, setSelected] = useState<Entity | null>(null)
+  const [selected, setSelected] = useState<Entity | null>(initialEntity ?? null)
   const [binding, setBinding] = useState<AccessBinding | null>(null)
   const [busy, setBusy] = useState(false)
   const requiresUser = operation === 'direct_access' || operation === 'account_restore'
@@ -71,7 +71,7 @@ export function AccessOperations() {
         <Button type='submit' disabled={!selected || (requiresUser && !code)}>Load operation</Button>
       </fieldset>
     </form>
-    {binding && <BoundOperation key={accessPaths(binding).inbox} binding={binding} canExecute={selected?.can_execute === true} busy={busy} setBusy={setBusy} />}
+    {binding && <BoundOperation key={accessPaths(binding).inbox} binding={binding} canExecute={selected?.can_execute !== false} busy={busy} setBusy={setBusy} />}
   </section>
 }
 
@@ -92,13 +92,30 @@ function BoundOperation({ binding, canExecute, busy, setBusy }: { binding: Acces
   const [revision, setRevision] = useState(0)
   const [message, setMessage] = useState('')
   const [failure, setFailure] = useState('')
+  const [reissueBusy, setReissueBusy] = useState(false)
   const submitting = useRef(false)
   const paths = accessPaths(binding)
   const current = usePage<DirectAccess | AccountState>(canExecute ? paths.current : null, revision)
   const queue = usePage<AccessRequest[]>(paths.inbox, revision)
   const permissionCatalogue = usePage<AccessPermissionCatalogue>(accessActionPermissionsPath(binding), revision)
+  const credentialPolicy = usePage<CredentialPolicy>(binding.operation === 'account_provision' && binding.tenant ? credentialPolicyPath(binding.tenant) : null, revision)
   const labels = permissionCatalogue.data?.labels ?? {}
   const refresh = () => setRevision(value => value + 1)
+  const policyMissing = binding.operation === 'account_provision' && binding.tenant !== null && credentialPolicy.data?.mode === null
+  const policyLoading = binding.operation === 'account_provision' && binding.tenant !== null && credentialPolicy.loading
+  const policyError = binding.operation === 'account_provision' && binding.tenant !== null ? credentialPolicy.error : undefined
+
+  async function reissue(code: string) {
+    if (!binding.tenant || reissueBusy || submitting.current) return
+    setReissueBusy(true); setMessage(''); setFailure('')
+
+    try {
+      const result = await api<{ delivery?: string }>(credentialReissuePath(binding.tenant), 'POST', { code })
+
+      setMessage(result.delivery === 'sent' ? 'Credential reissue sent by Email.' : 'Credential reissue was not delivered. Use the approved recovery path.')
+    } catch (error) { setFailure(error instanceof Error ? error.message : String(error)) }
+    finally { setReissueBusy(false) }
+  }
 
   async function run(path: string, body: unknown, decision = false) {
     if (submitting.current) return
@@ -118,7 +135,9 @@ function BoundOperation({ binding, canExecute, busy, setBusy }: { binding: Acces
     <Button variant='outline' disabled={busy} onClick={refresh}>Refresh target and requests</Button>
     {current.loading && <p>Loading current state…</p>}{current.error && <p role='alert'>{current.error}</p>}
     {permissionCatalogue.loading && <p>Loading permissions…</p>}{permissionCatalogue.error && <p role='alert'>{permissionCatalogue.error}</p>}
-    {canExecute && (!paths.current || current.data) && (binding.operation === 'account_restore' || (permissionCatalogue.data && permissionCatalogue.data.can_execute !== false)) && <OperationForm key={revision} binding={binding} current={current.data} catalogue={permissionCatalogue.data} busy={busy} onSubmit={body => void run(paths.submit, body)} />}
+    {policyLoading && <p>Loading credential setup policy…</p>}{policyError && <p role='alert'>{policyError}</p>}
+    {policyMissing && <p role='alert'>Configure an applicable credential setup policy before provisioning an Organization user.</p>}
+    {canExecute && !policyMissing && !policyLoading && (!paths.current || current.data) && (binding.operation === 'account_restore' || (permissionCatalogue.data && permissionCatalogue.data.can_execute !== false)) && <OperationForm key={revision} binding={binding} current={current.data} catalogue={permissionCatalogue.data} busy={busy} onSubmit={body => void run(paths.submit, body)} onReissue={binding.operation === 'account_provision' && binding.tenant !== null ? code => void reissue(code) : undefined} />}
     {canExecute && binding.operation === 'delegate_access' && <DelegationRevocations key={revision} binding={binding} labels={labels} busy={busy} onRevoke={(id, reason) => void run(delegationRevocationPath(id), { reason })} />}
     {!canExecute && <p className='text-sm text-muted-foreground'>Review only. Operation execution is not available under your current authority.</p>}
     <h4 className='font-medium'>Pending operation requests</h4>
@@ -174,7 +193,7 @@ function AccessDetails({ title, value, labels }: { labels: Record<string, string
   return <div><dt>{title}</dt><dd>Permissions: {permissionNames(value.actions, labels)}</dd>{'associated' in value && <dd>Association: {value.associated ? 'Yes' : 'No'}; in scope: {value.in_scope ? 'Yes' : 'No'}</dd>}{'minutes' in value && <dd>Duration: {value.minutes} minutes</dd>}</div>
 }
 
-function OperationForm({ binding, current, catalogue, busy, onSubmit }: { catalogue?: AccessPermissionCatalogue; binding: AccessBinding; current?: DirectAccess | AccountState; busy: boolean; onSubmit: (body: unknown) => void }) {
+function OperationForm({ binding, current, catalogue, busy, onSubmit, onReissue }: { catalogue?: AccessPermissionCatalogue; binding: AccessBinding; current?: DirectAccess | AccountState; busy: boolean; onSubmit: (body: unknown) => void; onReissue?: (code: string) => void }) {
   const direct = current && 'associated' in current ? current : undefined
   const lifecycle = current && 'state' in current ? current : undefined
   const [associated, setAssociated] = useState(direct?.associated ?? false)
@@ -185,6 +204,7 @@ function OperationForm({ binding, current, catalogue, busy, onSubmit }: { catalo
   const [minutes, setMinutes] = useState('')
   const [state, setState] = useState('')
   const [reason, setReason] = useState('')
+  const [reissueCode, setReissueCode] = useState('')
   const provider = binding.operation === 'account_provision' && binding.tenant === null
   const permissionChoices = [...new Set([...(catalogue?.data ?? []), ...(direct?.actions ?? [])])].sort((a, b) => (catalogue?.labels[a] ?? '').localeCompare(catalogue?.labels[b] ?? ''))
   const requiresPermission = binding.operation === 'account_provision' || binding.operation === 'delegate_access'
@@ -221,4 +241,5 @@ function OperationForm({ binding, current, catalogue, busy, onSubmit }: { catalo
       <Button type='submit' disabled={(binding.operation === 'account_restore' && !state) || (requiresPermission && permissionCodes.length === 0)}>Submit operation</Button>
     </fieldset>
   </form>
+  {binding.operation === 'account_provision' && binding.tenant !== null && <form className='space-y-2 rounded border p-3' onSubmit={event => { event.preventDefault(); onReissue?.(reissueCode) }}><p className='text-sm'>If setup delivery failed, reissue credentials to an existing Pending Verification user. This sends the Temporary Password by Email only and never creates another account.</p><Input required pattern='[A-Z]{2}[0-9]{4}' maxLength={6} placeholder='User code' value={reissueCode} onChange={event => setReissueCode(event.target.value.toUpperCase())} /><Button type='submit' variant='outline' disabled={busy || !onReissue || !/^[A-Z]{2}[0-9]{4}$/.test(reissueCode)}>Reissue setup credentials</Button></form>}
 }

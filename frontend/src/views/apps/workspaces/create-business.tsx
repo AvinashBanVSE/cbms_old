@@ -1,7 +1,7 @@
 'use client'
 
 import type { FormEvent} from 'react';
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -38,7 +38,7 @@ export function CreateBusinessForm({ onCreated, initialKind = 'Organization' }: 
   const eligibleParents = useMemo(() => (directory ?? []).filter(entity => entity.kind === 'Organization' && entity.operational_state !== 'Closed'), [directory])
   const eligibleProviders = useMemo(() => (directory ?? []).filter(entity => (entity.kind === 'Main Portal' || entity.kind === 'Sub-Portal') && entity.operational_state === 'Active'), [directory])
 
-  async function loadDirectory() {
+  const loadDirectory = useCallback(async () => {
     if (directory !== null) return
 
     try {
@@ -48,7 +48,7 @@ export function CreateBusinessForm({ onCreated, initialKind = 'Organization' }: 
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The business directory could not be read.')
     }
-  }
+  }, [directory])
 
   function selectKind(value: (typeof KINDS)[number]['value']) {
     setKind(value)
@@ -61,6 +61,14 @@ export function CreateBusinessForm({ onCreated, initialKind = 'Organization' }: 
     setError('')
     void loadDirectory()
   }
+
+  useEffect(() => {
+    if (needsParent || needsProvider) {
+      const task = window.setTimeout(() => void loadDirectory(), 0)
+
+      return () => window.clearTimeout(task)
+    }
+  }, [loadDirectory, needsParent, needsProvider])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()

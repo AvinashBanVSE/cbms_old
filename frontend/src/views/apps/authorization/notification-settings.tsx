@@ -79,8 +79,8 @@ function BusinessSettings({ business }: { business: string }) {
   </div>
 }
 
-export function NotificationSettings() {
+export function NotificationSettings({ initialBusiness }: { initialBusiness?: string } = {}) {
   const [entity, setEntity] = useState<Entity | null>(null)
 
-  return <Card><CardHeader><CardTitle>Notification settings</CardTitle></CardHeader><CardContent className='space-y-3'><EntityPicker value={entity} onChange={setEntity} discoveryPath='authorization/notification-businesses' />{entity && <BusinessSettings key={entity.id} business={entity.id} />}</CardContent></Card>
+  return <Card><CardHeader><CardTitle>Notification settings</CardTitle></CardHeader><CardContent className='space-y-3'><EntityPicker value={entity} onChange={setEntity} discoveryPath='authorization/notification-businesses' />{initialBusiness && <p className='text-sm text-muted-foreground'>Requested business context: {initialBusiness}. Select the matching authorized entity to load its settings.</p>}{entity && <BusinessSettings key={entity.id} business={entity.id} />}</CardContent></Card>
 }

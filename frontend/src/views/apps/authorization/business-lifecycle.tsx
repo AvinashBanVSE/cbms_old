@@ -40,8 +40,8 @@ function malformedAlert(value: unknown) {
   return value !== undefined && !Array.isArray(value)
 }
 
-export function BusinessLifecycleSettings() {
-  const [entity, setEntity] = useState<Entity | null>(null)
+export function BusinessLifecycleSettings({ initialEntity }: { initialEntity?: Entity } = {}) {
+  const [entity, setEntity] = useState<Entity | null>(initialEntity ?? null)
   const [busy, setBusy] = useState(false)
 
   return <section className='space-y-3 border-t pt-4'>

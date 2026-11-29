@@ -1,9 +1,11 @@
 'use client'
 
 import { useEffect, useState, type ReactNode } from 'react'
+
+import Link from 'next/link'
 import { formatDistanceToNow } from 'date-fns'
 
-import { BuildingIcon, Building2Icon, ClockIcon, LayersIcon, StoreIcon, WarehouseIcon } from 'lucide-react'
+import { BuildingIcon, ClockIcon, LayersIcon, StoreIcon, WarehouseIcon } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -100,6 +102,26 @@ function LoadingState() {
   )
 }
 
+function InitialAdministrationGuide({ overview }: { overview: DashboardPayload['business_overview'] }) {
+  const steps = [
+    { label: 'Portal installation', detail: 'Completed before this authenticated session.', status: 'Completed' },
+    { label: 'Owner Account establishment', detail: 'The current authenticated Owner session is active.', status: 'Completed' },
+    { label: 'Review platform settings', detail: 'Review stable defaults and configure applicable presentation settings.', href: '/apps/global-business-settings', status: 'Recommended' },
+    { label: 'Review services and modules', detail: 'Configure only the service and module availability required by the platform.', href: '/apps/service-catalogue', status: 'Optional' },
+    { label: 'Create an eligible Business Entity', detail: overview === null ? 'Business structure visibility is unavailable for this account.' : 'Sub-Portal and direct Main Portal Organization creation are independent choices.', href: '/apps/business-structure', status: overview === null ? 'Unavailable' : 'Available' }
+  ]
+
+  return <Card>
+    <CardHeader><CardTitle>Initial administration</CardTitle><CardDescription>Guidance reflects current authoritative state. Recommended steps do not create business prerequisites.</CardDescription></CardHeader>
+    <CardContent className='space-y-3'>
+      {steps.map(step => <div className='flex items-start justify-between gap-4 rounded-lg border p-3' key={step.label}>
+        <div><p className='text-sm font-medium'>{step.href ? <Link className='underline underline-offset-4' href={step.href}>{step.label}</Link> : step.label}</p><p className='text-xs text-muted-foreground'>{step.detail}</p></div>
+        <Badge variant={step.status === 'Completed' ? 'default' : step.status === 'Unavailable' ? 'destructive' : 'secondary'}>{step.status}</Badge>
+      </div>)}
+    </CardContent>
+  </Card>
+}
+
 function PendingApprovals({ data }: { data: DashboardPayload['pending_approvals'] }) {
   return (
     <Card>
@@ -177,7 +199,9 @@ const MainPortalDashboardView = () => {
   }
 
   useEffect(() => {
-    void load()
+    const timer = window.setTimeout(() => void load(), 0)
+
+    return () => window.clearTimeout(timer)
   }, [])
 
   if (loading) return <LoadingState />
@@ -192,6 +216,8 @@ const MainPortalDashboardView = () => {
           Signed in as {context?.identity.code} · {context?.identity.email}
         </p>
       </div>
+
+      <InitialAdministrationGuide overview={payload.business_overview} />
 
       {payload.business_overview === null ? (
         <p className='text-sm text-muted-foreground'>Business structure visibility is not authorized for your account.</p>

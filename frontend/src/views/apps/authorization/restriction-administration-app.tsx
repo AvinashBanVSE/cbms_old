@@ -11,8 +11,8 @@ type RoleCatalogue = { data: string[]; labels: Record<string, string>; deniable:
 
 // AUTH-15: restriction administration entry point. Independent of the reviewer inbox — a
 // manager configures restrictions here; independent reviewers decide them there.
-export function RestrictionAdministrationApp() {
-  const [entity, setEntity] = useState<Entity | null>(null)
+export function RestrictionAdministrationApp({ initialEntity }: { initialEntity?: Entity } = {}) {
+  const [entity, setEntity] = useState<Entity | null>(initialEntity ?? null)
   const [busy, setBusy] = useState(false)
   const catalogue = usePage<RoleCatalogue>(entity ? `entities/${entity.id}/roles/catalogue` : null)
 

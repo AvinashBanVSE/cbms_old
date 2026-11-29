@@ -26,6 +26,15 @@ export function accessActionUsersPath(operation: AccessPolicyOperation, business
 }
 
 export type AccessPermissionCatalogue = { data: string[]; labels: Record<string, string>; inactive: string[]; can_execute?: boolean; removable?: string[]; scope_editable?: boolean }
+export type CredentialPolicy = { mode: 'temporary_password' | 'otp' | 'both' | null; source: string | null }
+
+export function credentialPolicyPath(tenant: string): string {
+  return `tenants/${encodeURIComponent(tenant)}/credential-policy`
+}
+
+export function credentialReissuePath(tenant: string): string {
+  return `tenants/${encodeURIComponent(tenant)}/organization-users/reissue`
+}
 
 export function accessActionPermissionsPath(binding: AccessBinding): string | null {
   return binding.operation === 'account_restore' ? null : `${accessActionTargetPath(binding.operation)}/${encodeURIComponent(binding.business)}/permissions`

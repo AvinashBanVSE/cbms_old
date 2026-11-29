@@ -40,11 +40,14 @@ export type SessionState = {
   status: SessionStatus
   context: AuthorizationContext | null
   workspace: WorkspaceAccess | null
+
   /** Effective administration workspaces the authenticated User may enter. */
   administration: string[]
   hasAdministration: (workspace: string) => boolean
+
   /** Re-read the authoritative session/authorization contracts. */
   refresh: () => Promise<void>
+
   /** End the session server-side and drop local presentation state. */
   logout: () => Promise<void>
 }
@@ -73,6 +76,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     context: AuthorizationContext | null
     workspace: WorkspaceAccess | null
   }>({ status: 'establishing', context: null, workspace: null })
+
   const revision = useRef(0)
 
   const resolve = useCallback(async (signal?: AbortSignal) => {
@@ -120,9 +124,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const controller = new AbortController()
 
-    void resolve(controller.signal)
+    const task = window.setTimeout(() => void resolve(controller.signal), 0)
 
-    return () => controller.abort()
+    return () => {
+      window.clearTimeout(task)
+      controller.abort()
+    }
   }, [resolve])
 
   const refresh = useCallback(async () => {
@@ -141,6 +148,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       })
     } finally {
       ++revision.current
+
       // Re-read the session contracts so any active session is revalidated rather than trusted.
       setState({ status: 'unauthenticated', context: null, workspace: null })
       void resolve()

@@ -1,12 +1,25 @@
 import { render, screen, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import ActivityDialog from './ActivityDialog'
 import NotificationDropdown from './NotificationDropdown'
 import ProfileDropdown from './ProfileDropdown'
 
 const trigger = (label: string) => <button type='button'>{label}</button>
+
+const push = vi.fn()
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push, replace: vi.fn() })
+}))
+
+vi.mock('@/contexts/sessionContext', () => ({
+  useSession: () => ({
+    context: { identity: { code: 'AA0001', email: 'owner@example.test' } },
+    logout: vi.fn()
+  })
+}))
 
 describe('shared header dropdowns', () => {
   it('opens the activity sheet with recent activity', () => {
@@ -37,12 +50,9 @@ describe('shared header dropdowns', () => {
     fireEvent.click(button)
 
     expect(button).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByText('John Doe')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'My Account' })).toHaveAttribute(
-      'href',
-      '/pages/user-profile?view=profile'
-    )
-    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/pages/user-settings?setting=general')
-    expect(screen.getByText('Sign out').closest('a')).toHaveAttribute('href', '/pages/auth/login-v3')
+    expect(screen.getByText('AA0001')).toBeInTheDocument()
+    expect(screen.getByText('My Profile')).toBeInTheDocument()
+    expect(screen.getByText('Account Security')).toBeInTheDocument()
+    expect(screen.getByText('Sign out')).toBeInTheDocument()
   })
 })

@@ -12,7 +12,7 @@ import * as Icon from 'lucide-react'
 import { ChevronRightIcon, SquareArrowOutUpRightIcon } from 'lucide-react'
 
 // Type Imports
-import type { MenuGroupSubItem, MenuItem, MenuSubItem, NavItem } from '@/configs/navConfig'
+import type { MenuGroupSubItem, MenuItem, MenuLeafSubItem, MenuSubItem, NavItem } from '@/configs/navConfig'
 
 // Component Imports
 import LogoSvg from '@/assets/svg/logo'
@@ -53,12 +53,42 @@ const isExternalLink = (href: string) => href.startsWith('http://') || href.star
  * administration capability; ungated entries (e.g. Dashboard) always show. Visibility only — the
  * backend still authorizes every route.
  */
+function authorizedSubItems(items: MenuSubItem[], hasAdministration: (workspace: string) => boolean): MenuSubItem[] {
+  const result: MenuSubItem[] = []
+
+  for (const item of items) {
+    if (isSubGroup(item)) {
+      const childItems = authorizedSubItems(item.childItems, hasAdministration)
+
+      if (childItems.length > 0) result.push({ ...item, childItems: childItems.filter((child): child is MenuLeafSubItem => !isSubGroup(child)) })
+    } else if (!item.workspace || hasAdministration(item.workspace)) {
+      result.push(item)
+    }
+  }
+
+  return result
+}
+
 export function authorizedNavItems(items: NavItem[], hasAdministration: (workspace: string) => boolean): NavItem[] {
   return items
-    .map(navItem => ({
-      ...navItem,
-      items: navItem.items.filter(item => (item.workspace ? hasAdministration(item.workspace) : true))
-    }))
+    .map((navItem): NavItem => {
+      const authorizedItems: MenuItem[] = []
+
+      for (const item of navItem.items) {
+        if (item.workspace && !hasAdministration(item.workspace)) continue
+
+        if (!item.childItems) {
+          authorizedItems.push(item)
+          continue
+        }
+
+        const childItems = authorizedSubItems(item.childItems, hasAdministration)
+
+        if (childItems.length > 0) authorizedItems.push({ ...item, childItems })
+      }
+
+      return { ...navItem, items: authorizedItems }
+    })
     .filter(navItem => navItem.items.length > 0)
 }
 
