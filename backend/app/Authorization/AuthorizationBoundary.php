@@ -40,7 +40,17 @@ final class AuthorizationBoundary
                     ->whereExists(fn (Builder $customer) => $customer->selectRaw('1')->from('customer_accounts as owner_identity_customer')
                         ->whereColumn('owner_identity_customer.user_id', 'identity_owner.owner_user_id'))
                     ->orWhereExists(fn (Builder $provider) => $provider->selectRaw('1')->from('provider_accounts as owner_identity_provider')
-                        ->whereColumn('owner_identity_provider.user_id', 'identity_owner.owner_user_id'))));
+                        ->whereColumn('owner_identity_provider.user_id', 'identity_owner.owner_user_id'))
+                    ->orWhereExists(fn (Builder $portalUser) => $portalUser->selectRaw('1')->from('portal_user_accounts as owner_identity_portal_user')
+                        ->whereColumn('owner_identity_portal_user.user_id', 'identity_owner.owner_user_id'))))
+            ->whereNotExists(fn (Builder $collision) => $collision->selectRaw('1')
+                ->from('portal_user_accounts as identity_portal_user')
+                ->whereColumn('identity_portal_user.user_id', $principal)
+                ->where(fn (Builder $otherAccounts) => $otherAccounts
+                    ->whereExists(fn (Builder $other) => $other->selectRaw('1')->from('customer_accounts as identity_customer')
+                        ->whereColumn('identity_customer.user_id', $principal))
+                    ->orWhereExists(fn (Builder $other) => $other->selectRaw('1')->from('provider_accounts as identity_provider')
+                        ->whereColumn('identity_provider.user_id', $principal))));
     }
 
     public static function hasUnambiguousAccount(string $user): bool
@@ -54,7 +64,13 @@ final class AuthorizationBoundary
         return self::unambiguousAccount($query, $principal)
             ->whereNotExists(fn (Builder $owner) => PortalOwnerAccount::suspendedPrincipal($owner, $principal))
             ->where(function (Builder $context) use ($entity, $principal): void {
-                $context->where(function (Builder $customer) use ($entity, $principal): void {
+                $context->where(function (Builder $portalUser) use ($entity, $principal): void {
+                    $portalUser->where($entity.'.kind', 'Main Portal')
+                        ->whereExists(fn (Builder $account) => $account->selectRaw('1')->from('portal_user_accounts as portal_account')
+                            ->whereColumn('portal_account.user_id', $principal)
+                            ->whereColumn('portal_account.portal_id', $entity.'.id')
+                            ->where('portal_account.state', 'Active'));
+                })->orWhere(function (Builder $customer) use ($entity, $principal): void {
                     $customer->whereIn($entity.'.kind', self::CUSTOMER_KINDS)
                         ->whereNotExists(AccountRecovery::pendingProofs(false)->selectRaw('1')->whereColumn('user_id', $principal))
                         ->where($entity.'.operational_state', 'Active')
@@ -133,7 +149,7 @@ final class AuthorizationBoundary
         if (DB::getDriverName() === 'pgsql') {
             // Freeze authority inputs across businesses until writer/reviewer validation and commit.
             // All callers acquire this before domain row locks; ordinary reads remain unlocked.
-            DB::statement('LOCK TABLE approval_policy_sources, authorization_scope_exclusions, authorization_scope_kinds, authorization_scope_profiles, business_identities, business_owner_accounts, customer_accounts, customer_business_associations, customer_business_scopes, customer_permissions, customer_tenants, entity_authorization_versions, entity_deny_exception_targets, entity_deny_exceptions, entity_permission_denies, entity_role_grant_limits, entity_user_scopes, organization_access_delegations, organization_business_roles, organization_credential_policies, organization_mfa_policies, organization_role_assignments, organization_role_permissions, organization_user_setups, ownership_links, permission_applicability, permission_definitions, portal_grants, portal_installation, provider_account_permissions, provider_accounts, provider_credential_defaults, provider_user_setups, role_approval_policies, role_clearance_grants, user_clearance_grants, users IN SHARE ROW EXCLUSIVE MODE');
+            DB::statement('LOCK TABLE approval_policy_sources, authorization_scope_exclusions, authorization_scope_kinds, authorization_scope_profiles, business_identities, business_owner_accounts, customer_accounts, customer_business_associations, customer_business_scopes, customer_permissions, customer_tenants, entity_authorization_versions, entity_deny_exception_targets, entity_deny_exceptions, entity_permission_denies, entity_role_grant_limits, entity_user_scopes, organization_access_delegations, organization_business_roles, organization_credential_policies, organization_mfa_policies, organization_role_assignments, organization_role_permissions, organization_user_setups, ownership_links, permission_applicability, permission_definitions, portal_grants, portal_installation, portal_user_accounts, portal_user_setups, provider_account_permissions, provider_accounts, provider_credential_defaults, provider_user_setups, role_approval_policies, role_clearance_grants, user_clearance_grants, users IN SHARE ROW EXCLUSIVE MODE');
         }
     }
 

@@ -36,6 +36,7 @@ use App\Http\Controllers\OrganizationDelegationController;
 use App\Http\Controllers\OrganizationMfaController;
 use App\Http\Controllers\OrganizationUserController;
 use App\Http\Controllers\PermissionCatalogueController;
+use App\Http\Controllers\PortalUserController;
 use App\Http\Controllers\ProviderUserController;
 use App\Http\Controllers\ReservedUsernameController;
 use App\Http\Controllers\ScopeAdministrationController;
@@ -76,11 +77,16 @@ Route::prefix('api/v1')->group(function (): void {
     Route::get('credential-settings/setup-otp', [CredentialSettingsController::class, 'showOtp']);
     Route::post('credential-settings/setup-otp', [CredentialSettingsController::class, 'updateOtp']);
     Route::get('provider-organizations', [ProviderUserController::class, 'organizations']);
+    Route::get('portal-users', [PortalUserController::class, 'index']);
+    Route::post('portal-users', [PortalUserController::class, 'store']);
+    Route::post('portal-users/{code}/resend', [PortalUserController::class, 'resend'])->where('code', '[A-Z]{2}[0-9]{4}')->middleware('throttle:5,1,portal-user-reissue');
     Route::post('providers/{provider}/users', [ProviderUserController::class, 'store'])->whereUuid('provider');
     Route::get('providers/{provider}/users/provisioning-approvals', [ProviderUserController::class, 'provisioningApprovals'])->whereUuid('provider');
     Route::post('providers/{provider}/users/provisioning-approvals/{change}/decision', [ProviderUserController::class, 'decideProvisioning'])->whereUuid(['provider', 'change']);
     Route::post('providers/{provider}/users/reissue', [ProviderUserController::class, 'reissue'])->whereUuid('provider')
         ->middleware('throttle:5,1,provider-setup-reissue');
+    Route::get('portal/{portal}/users/{code}/lifecycle', [AccountLifecycleController::class, 'showPortal'])->whereUuid('portal')->where('code', '[A-Z]{2}[0-9]{4}');
+    Route::post('portal/{portal}/users/{code}/lifecycle', [AccountLifecycleController::class, 'transitionPortal'])->whereUuid('portal')->where('code', '[A-Z]{2}[0-9]{4}');
     Route::get('providers/{provider}/users/{code}/lifecycle', [AccountLifecycleController::class, 'showProvider'])->whereUuid('provider')->where('code', '[A-Z]{2}[0-9]{4}');
     Route::post('providers/{provider}/users/{code}/lifecycle', [AccountLifecycleController::class, 'transitionProvider'])->whereUuid('provider')->where('code', '[A-Z]{2}[0-9]{4}');
     Route::get('providers/{provider}/users/{code}/lifecycle/approvals', [AccountLifecycleController::class, 'providerApprovals'])->whereUuid('provider')->where('code', '[A-Z]{2}[0-9]{4}');

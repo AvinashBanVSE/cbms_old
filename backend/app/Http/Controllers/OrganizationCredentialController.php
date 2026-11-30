@@ -30,14 +30,21 @@ final class OrganizationCredentialController
         $session = DB::transaction(function () use ($data): ?array {
             AuthorizationBoundary::lockAuthorityInputs();
             $setup = $this->pendingSetup(false)->join('users', 'users.id', '=', 'setup.user_id')
-                ->where('users.code', $data['code'])->lockForUpdate()->first(['setup.*']);
+                ->where('users.code', $data['code'])->lockForUpdate()->first(['setup.*', DB::raw("'organization' as account_type")]);
             $provider = $setup === null;
+            $portal = false;
             if ($provider) {
                 $setup = $this->pendingSetup(true)->join('users', 'users.id', '=', 'setup.user_id')
-                    ->where('users.code', $data['code'])->lockForUpdate()->first(['setup.*']);
+                    ->where('users.code', $data['code'])->lockForUpdate()->first(['setup.*', DB::raw("'provider' as account_type")]);
+            }
+            if ($setup === null) {
+                $setup = $this->pendingPortalSetup()->join('users', 'users.id', '=', 'setup.user_id')
+                    ->where('users.code', $data['code'])->lockForUpdate()->first(['setup.*', DB::raw("'portal' as account_type")]);
+                $portal = $setup !== null;
+                $provider = false;
             }
             abort_if($setup === null, 422);
-            $issued = DB::table($provider ? 'provider_user_setups' : 'organization_user_setups')->where('user_id', $setup->user_id);
+            $issued = DB::table($portal ? 'portal_user_setups' : ($provider ? 'provider_user_setups' : 'organization_user_setups'))->where('user_id', $setup->user_id);
             $blockedUntil = $setup->verification_blocked_until;
             abort_if($blockedUntil !== null && now()->lt($blockedUntil), 429);
             $temporaryValid = $setup->mode === 'otp'
@@ -61,11 +68,11 @@ final class OrganizationCredentialController
             $issued->update([
                 'temporary_hash' => null, 'temporary_expires_at' => null,
                 'otp_hash' => null, 'otp_expires_at' => null, 'session_digest' => hash('sha256', $token),
-                'session_expires_at' => now()->addMinutes(5), 'verification_failures' => 0,
+                'session_started_at' => now(), 'session_expires_at' => now()->addMinutes(5), 'verification_failures' => 0,
                 'verification_blocked_until' => null,
             ]);
 
-            return ['user_id' => $setup->user_id, 'token' => $token, 'provider' => $provider];
+            return ['user_id' => $setup->user_id, 'token' => $token, 'provider' => $provider, 'portal' => $portal];
         }, attempts: 3);
         abort_if($session === null, 422);
         $request->session()->regenerate();
@@ -80,8 +87,9 @@ final class OrganizationCredentialController
         $session = $request->session()->get('organization_setup');
         abort_unless(is_array($session), 403);
         $provider = ($session['provider'] ?? false) === true;
-        $proof = $this->pendingSetup($provider)
-            ->where('setup.user_id', $session['user_id'])
+        $portal = ($session['portal'] ?? false) === true;
+        $proof = $portal ? $this->pendingPortalSetup() : $this->pendingSetup($provider);
+        $proof = $proof->where('setup.user_id', $session['user_id'])
             ->where('setup.session_digest', hash('sha256', $session['token']))
             ->where('setup.session_expires_at', '>', now());
         abort_unless($proof->exists(), 403);
@@ -89,10 +97,10 @@ final class OrganizationCredentialController
 
         DB::transaction(function () use ($session, $input, $provider): void {
             AuthorizationBoundary::lockAuthorityInputs();
-            $account = $this->pendingSetup($provider)->where('setup.user_id', $session['user_id'])
-                ->lockForUpdate()->first(['setup.user_id', 'setup.purpose', 'setup.prior_password_hash', 'account.state']);
+            $account = ($session['portal'] ?? false) ? $this->pendingPortalSetup()->where('setup.user_id', $session['user_id']) : $this->pendingSetup($provider)->where('setup.user_id', $session['user_id']);
+            $account = $account->lockForUpdate()->first(['setup.user_id', 'setup.purpose', 'setup.prior_password_hash', 'account.state']);
             abort_if($account === null, 403);
-            $setup = DB::table($provider ? 'provider_user_setups' : 'organization_user_setups')->where('user_id', $account->user_id)
+            $setup = DB::table(($session['portal'] ?? false) ? 'portal_user_setups' : ($provider ? 'provider_user_setups' : 'organization_user_setups'))->where('user_id', $account->user_id)
                 ->where('session_digest', hash('sha256', $session['token']))->where('session_expires_at', '>', now());
             abort_unless($setup->delete() === 1, 403);
             if ($account->prior_password_hash !== null) {
@@ -100,11 +108,11 @@ final class OrganizationCredentialController
             }
             DB::table('users')->where('id', $account->user_id)->update(['password' => Hash::make($input['password'])]);
             if ($account->purpose === 'setup') {
-                DB::table($provider ? 'provider_accounts' : 'customer_accounts')->where('user_id', $account->user_id)->update(['state' => 'Active']);
+                DB::table(($session['portal'] ?? false) ? 'portal_user_accounts' : ($provider ? 'provider_accounts' : 'customer_accounts'))->where('user_id', $account->user_id)->update(['state' => 'Active']);
             }
             DB::table('portal_events')->insert([
                 'id' => Str::uuid7()->toString(),
-                'action' => $account->purpose === 'recovery' ? 'account.password_recovery_completed' : ($provider ? 'provider_user.activated' : 'organization_user.activated'),
+                'action' => $account->purpose === 'recovery' ? 'account.password_recovery_completed' : (($session['portal'] ?? false) ? 'portal_user.activated' : ($provider ? 'provider_user.activated' : 'organization_user.activated')),
                 'actor_id' => $account->user_id, 'subject_id' => $account->user_id, 'recorded_at' => now(),
                 'details' => json_encode(['account_state_before' => $account->state,
                     'account_state_after' => $account->purpose === 'setup' ? 'Active' : $account->state, 'result' => 'success'], JSON_THROW_ON_ERROR),
@@ -124,6 +132,12 @@ final class OrganizationCredentialController
             ->where(fn (Builder $eligible) => AccountRecovery::eligibleSetup($eligible, $provider));
 
         return $query;
+    }
+
+    private function pendingPortalSetup(): Builder
+    {
+        return DB::table('portal_user_setups as setup')->join('portal_user_accounts as account', 'account.user_id', '=', 'setup.user_id')
+            ->where('setup.purpose', 'setup')->where('account.state', 'Pending Verification');
     }
 
     private function validProof(string $secret, ?string $hash, ?string $expiry): bool

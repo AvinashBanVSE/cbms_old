@@ -138,7 +138,95 @@ describe('AccessOperations', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Load operation' }))
     expect(await screen.findByText(/Review only/)).toBeInTheDocument()
   })
-})
+
+  it('submits Organization account provisioning without entering any reissue user code (form-isolation regression)', async () => {
+    // Guards the corrected defect: the reissue control lives in its own <form>, so its
+    // required "User code" field must never gate provisioning submission via native validation.
+    const provisionCalls: unknown[][] = []
+
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && url.includes('/csrf')) return Promise.resolve(json({ token: 'csrf' }))
+
+      if (init?.method === 'POST') {
+        provisionCalls.push([url, init])
+
+        return Promise.resolve(json({ user_code: 'AA0009', delivery: 'sent' }))
+      }
+
+      if (url.includes('/users?')) return Promise.resolve(json(page([])))
+      if (url.includes('/permissions')) return Promise.resolve(json({ data: ['users.view'], labels: { 'users.view': 'View users' }, inactive: [], removable: ['users.view'], can_execute: true }))
+      if (url.includes('/credential-policy')) return Promise.resolve(json({ mode: 'temporary_password' }))
+      if (url.includes('access-action-targets/account_provision')) return Promise.resolve(json(page([{ id: 'org-1', professional_name: 'Member Org', kind: 'Organization', tenant_id: 'tenant-1', can_execute: true }])))
+
+      return Promise.resolve(json(page([])))
+    })
+
+    vi.stubGlobal('fetch', fetchMock)
+    render(<AccessOperations />)
+
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Operation' }), 'account_provision')
+    await waitFor(() => expect(screen.getByRole('option', { name: /Member Org/ })).toBeInTheDocument())
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Business entity' }), 'org-1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Load operation' }))
+    await userEvent.type(await screen.findByLabelText('Account email'), 'new-user@example.test')
+    await userEvent.click(await screen.findByLabelText('View users'))
+
+    // The reissue form renders for Organization provisioning but its required field is left empty.
+    expect(screen.getByRole('button', { name: 'Reissue setup credentials' })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Submit operation' }))
+
+    // Provisioning must reach the create endpoint despite the untouched required reissue field.
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Account created: AA0009. Setup delivery sent.'))
+    expect(provisionCalls).toHaveLength(1)
+    expect(String(provisionCalls[0]?.[0])).toContain('/organization-users')
+  })
+
+  it('does not submit provisioning when only the reissue form is submitted', async () => {
+    // Guards the corrected defect in the opposite direction: a reissue submission must never
+    // create another account. The reissue form posts to the reissue endpoint only.
+    const provisionCalls: unknown[][] = []
+    const reissueCalls: unknown[][] = []
+
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && url.includes('/csrf')) return Promise.resolve(json({ token: 'csrf' }))
+
+      if (init?.method === 'POST') {
+        if (String(url).includes('/reissue')) { reissueCalls.push([url, init]);
+
+ return Promise.resolve(json({ delivery: 'sent' })) }
+
+        provisionCalls.push([url, init])
+
+        return Promise.resolve(json({ user_code: 'AA0009', delivery: 'sent' }))
+      }
+
+      if (url.includes('/users?')) return Promise.resolve(json(page([{ code: 'AA0002' }])))
+      if (url.includes('/permissions')) return Promise.resolve(json({ data: ['users.view'], labels: { 'users.view': 'View users' }, inactive: [], removable: ['users.view'], can_execute: true }))
+      if (url.includes('/credential-policy')) return Promise.resolve(json({ mode: 'temporary_password' }))
+      if (url.includes('access-action-targets/account_provision')) return Promise.resolve(json(page([{ id: 'org-1', professional_name: 'Member Org', kind: 'Organization', tenant_id: 'tenant-1', can_execute: true }])))
+
+      return Promise.resolve(json(page([])))
+    })
+
+    vi.stubGlobal('fetch', fetchMock)
+    render(<AccessOperations />)
+
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Operation' }), 'account_provision')
+    await waitFor(() => expect(screen.getByRole('option', { name: /Member Org/ })).toBeInTheDocument())
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Business entity' }), 'org-1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Load operation' }))
+
+    await userEvent.type(await screen.findByPlaceholderText('User code'), 'AA0002')
+    await userEvent.click(await screen.findByRole('button', { name: 'Reissue setup credentials' }))
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Credential reissue sent by Email.'))
+    expect(reissueCalls).toHaveLength(1)
+    expect(provisionCalls).toHaveLength(0)
+    const [reissueUrl, reissueRequest] = reissueCalls[0] as unknown as [string, RequestInit]
+
+    expect(reissueUrl).toContain('/reissue')
+    expect(JSON.parse(String(reissueRequest.body))).toEqual({ code: 'AA0002' })
+  })
 
   it('revokes an unexpired delegation through the independent revocation path', async () => {
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
@@ -171,3 +259,4 @@ describe('AccessOperations', () => {
     expect(revokeUrl).toBeTruthy()
     expect(JSON.parse(String(request.body))).toEqual({ reason: 'Delegation no longer required' })
   })
+})

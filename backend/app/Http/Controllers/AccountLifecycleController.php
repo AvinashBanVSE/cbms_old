@@ -58,6 +58,22 @@ final class AccountLifecycleController
         return response()->json($result, $result['status'] === 'pending' ? 202 : 200)->header('Cache-Control', 'no-store');
     }
 
+    public function showPortal(string $portal, string $code): JsonResponse
+    {
+        abort_unless(Auth::check(), 401);
+
+        return response()->json($this->lifecycle->showPortal((string) Auth::id(), $portal, $code))->header('Cache-Control', 'no-store');
+    }
+
+    public function transitionPortal(Request $request, string $portal, string $code): JsonResponse
+    {
+        abort_unless(Auth::check(), 401);
+        $input = $request->validate(['state' => 'required|in:Suspended,Deactivated,Terminated', 'expected_state' => 'required|string|max:40', 'reason' => 'required|string|max:500']);
+        abort_unless($input['state'] !== 'Active', 422);
+
+        return response()->json(DB::transaction(fn (): array => $this->lifecycle->restrictPortal((string) Auth::id(), $portal, $code, $input), attempts: 3));
+    }
+
     public function showProvider(string $provider, string $code): JsonResponse
     {
         return $this->show($provider, $code, true);

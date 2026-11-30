@@ -20,7 +20,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 
-/** Shared administrative account lifecycle for Organization and Sub-Portal accounts. */
+/** Shared administrative account lifecycle for Organization, Sub-Portal, and Main Portal user accounts. */
 final class AccountLifecycle
 {
     private const TRANSITIONS = [
@@ -34,13 +34,18 @@ final class AccountLifecycle
 
     public function __construct(private readonly MainPortalAccess $access) {}
 
-    public function canManage(string $actor, bool $provider): bool
+    public function canManage(string $actor, bool $provider, bool $portal = false): bool
     {
-        return $this->access->allows($actor, $provider ? 'provider_users.manage' : MainPortalAccess::ADMINISTRATION_PERMISSION);
+        return $this->access->allows($actor, $portal ? MainPortalAccess::ADMINISTRATION_PERMISSION : ($provider ? 'provider_users.manage' : MainPortalAccess::ADMINISTRATION_PERMISSION));
     }
 
-    public function business(string $scope, bool $provider): string
+    public function business(string $scope, bool $provider, bool $portal = false): string
     {
+        if ($portal) {
+            abort_unless(DB::table('business_identities')->where(['id' => $scope, 'kind' => 'Main Portal'])->exists(), 404);
+
+            return $scope;
+        }
         $business = $provider ? $scope : DB::table('customer_tenants')->where('id', $scope)->value('organization_id');
         abort_unless(is_string($business) && DB::table('business_identities')->where(['id' => $business,
             'kind' => $provider ? 'Sub-Portal' : 'Organization'])->exists(), 404);
@@ -56,6 +61,42 @@ final class AccountLifecycle
         abort_if($account === null, 404);
 
         return $this->representation($account->state, $business, $account->user_id);
+    }
+
+    public function showPortal(string $actor, string $portal, string $code): array
+    {
+        abort_unless($this->canManage($actor, false, true), 403);
+        $this->business($portal, false, true);
+        $account = $this->portalAccount($portal, $code)->first();
+        abort_if($account === null, 404);
+
+        return $this->representation($account->state, $portal, $account->user_id);
+    }
+
+    public function restrictPortal(string $actor, string $portal, string $code, array $input): array
+    {
+        abort_unless(DB::transactionLevel() > 0, 409);
+        abort_unless($this->canManage($actor, false, true), 403);
+        $this->business($portal, false, true);
+        AuthorizationBoundary::lockAuthorityInputs();
+        abort_unless($this->canManage($actor, false, true), 403);
+        $account = $this->portalAccount($portal, $code)->lockForUpdate()->first();
+        abort_if($account === null, 404);
+        $this->validateTransition($account, $input['expected_state'], $input['state']);
+        abort_unless(trim($input['reason']) !== '', 422);
+        $next = $input['state'];
+        DB::table('portal_user_accounts')->where('user_id', $account->user_id)->update(['state' => $next, 'session_version' => (int) $account->session_version + 1]);
+        if (in_array($next, ['Suspended', 'Deactivated', 'Terminated'], true)) {
+            DB::table('portal_user_setups')->where('user_id', $account->user_id)->update(['temporary_hash' => null, 'temporary_expires_at' => null, 'otp_hash' => null, 'otp_expires_at' => null, 'session_digest' => null, 'session_expires_at' => null]);
+        }
+        if ($next === 'Terminated') {
+            DB::table('users')->where('id', $account->user_id)->update(['password' => Hash::make(Str::random(64))]);
+            DB::table('portal_user_setups')->where('user_id', $account->user_id)->delete();
+        }
+        AuthorizationVersion::bump($portal);
+        app(AuthorizationAudit::class)->audit('portal_user.state_changed', $account->user_id, $actor, ['business_id' => $portal, 'from' => $account->state, 'to' => $next, 'reason' => $input['reason']]);
+
+        return $this->representation($next, $portal, $account->user_id);
     }
 
     /** Bind a restoration to the exact account, business, session epoch and retained authority. */
@@ -190,6 +231,15 @@ final class AccountLifecycle
     public function account(string $scope, string $code, bool $provider = false): Builder
     {
         return $this->accounts($scope, $provider)->where('users.code', $code)->select('account.*');
+    }
+
+    private function portalAccount(string $portal, string $code): Builder
+    {
+        return AuthorizationBoundary::unambiguousAccount(
+            DB::table('portal_user_accounts as account')->join('users', 'users.id', '=', 'account.user_id')
+                ->where('account.portal_id', $portal)->where('users.code', $code),
+            'account.user_id',
+        )->select('account.*');
     }
 
     private function representation(string $state, string $business, string $user): array

@@ -578,7 +578,7 @@ final class EntityRoles
         $assignees = DB::table('organization_role_assignments')->where('role_id', $role)->orderBy('user_id')->pluck('user_id')->all();
         $state[] = $assignees;
         foreach (array_unique(array_filter([$actor, $user, ...$assignees])) as $id) {
-            foreach (['portal_grants', 'provider_accounts', 'provider_account_permissions', 'customer_accounts', 'customer_business_associations', 'customer_business_scopes', 'entity_user_scopes', 'authorization_scope_profiles', 'authorization_scope_kinds', 'authorization_scope_exclusions', 'organization_role_assignments'] as $table) {
+            foreach (['portal_grants', 'portal_user_accounts', 'provider_accounts', 'provider_account_permissions', 'customer_accounts', 'customer_business_associations', 'customer_business_scopes', 'entity_user_scopes', 'authorization_scope_profiles', 'authorization_scope_kinds', 'authorization_scope_exclusions', 'organization_role_assignments'] as $table) {
                 $state[] = DB::table($table)->where('user_id', $id)->get()
                     ->map(fn (object $row): string => json_encode($row, JSON_THROW_ON_ERROR))->sort()->values()->all();
             }

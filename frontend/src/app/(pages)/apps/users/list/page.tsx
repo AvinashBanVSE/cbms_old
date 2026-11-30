@@ -1,8 +1,5 @@
-// Component Imports
-import UserListApp from '@/views/apps/users/list'
+import MainPortalUserDirectory from '@/views/apps/users/list/main-portal-user-directory'
 
-const UsersPage = () => {
-  return <UserListApp />
+export default function UsersPage() {
+  return <MainPortalUserDirectory />
 }
-
-export default UsersPage

@@ -223,7 +223,12 @@ function OperationForm({ binding, current, catalogue, busy, onSubmit, onReissue 
     }
   }
 
-  return <form className='space-y-3' onSubmit={event => { event.preventDefault(); submit() }}>
+  function reissue() {
+    if (busy || !onReissue || !/^[A-Z]{2}[0-9]{4}$/.test(reissueCode)) return
+    onReissue(reissueCode)
+  }
+
+  return <><form className='space-y-3' onSubmit={event => { event.preventDefault(); submit() }}>
     <fieldset disabled={busy} className='space-y-2'>
       {binding.operation === 'account_provision' && <label className='block text-sm'>Account email<Input type='email' required maxLength={254} value={email} onChange={event => setEmail(event.target.value)} /></label>}
       {binding.operation === 'delegate_access' && <><UserCodePicker operation={binding.operation} business={binding.business} value={recipient} onChange={value => { setRecipient(value) }} disabled={busy} /><label className='block text-sm'>Recipient user code<Input required pattern='[A-Z]{2}[0-9]{4}' maxLength={6} value={recipient} onChange={event => { setRecipient(event.target.value.toUpperCase()) }} /></label><label className='block text-sm'>Duration (minutes)<Input type='number' required min={1} max={43200} value={minutes} onChange={event => setMinutes(event.target.value)} /></label></>}
@@ -241,5 +246,6 @@ function OperationForm({ binding, current, catalogue, busy, onSubmit, onReissue 
       <Button type='submit' disabled={(binding.operation === 'account_restore' && !state) || (requiresPermission && permissionCodes.length === 0)}>Submit operation</Button>
     </fieldset>
   </form>
-  {binding.operation === 'account_provision' && binding.tenant !== null && <form className='space-y-2 rounded border p-3' onSubmit={event => { event.preventDefault(); onReissue?.(reissueCode) }}><p className='text-sm'>If setup delivery failed, reissue credentials to an existing Pending Verification user. This sends the Temporary Password by Email only and never creates another account.</p><Input required pattern='[A-Z]{2}[0-9]{4}' maxLength={6} placeholder='User code' value={reissueCode} onChange={event => setReissueCode(event.target.value.toUpperCase())} /><Button type='submit' variant='outline' disabled={busy || !onReissue || !/^[A-Z]{2}[0-9]{4}$/.test(reissueCode)}>Reissue setup credentials</Button></form>}
+  {binding.operation === 'account_provision' && binding.tenant !== null && <form className='space-y-2 rounded border p-3' onSubmit={event => { event.preventDefault(); reissue() }}><p className='text-sm'>If setup delivery failed, reissue credentials to an existing Pending Verification user. This sends the Temporary Password by Email only and never creates another account.</p><Input required pattern='[A-Z]{2}[0-9]{4}' maxLength={6} placeholder='User code' value={reissueCode} onChange={event => setReissueCode(event.target.value.toUpperCase())} /><Button type='submit' variant='outline' disabled={busy || !onReissue || !/^[A-Z]{2}[0-9]{4}$/.test(reissueCode)}>Reissue setup credentials</Button></form>}
+  </>
 }

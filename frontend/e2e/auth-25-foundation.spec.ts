@@ -371,8 +371,10 @@ test.describe('AUTH-25 browser acceptance', () => {
     const context = await browser.newContext()
     const page = await context.newPage()
 
+    // An unauthenticated browser must not reach the protected authorization surface: the
+    // authenticated-access boundary redirects to login, and the protected API returns 401.
     await page.goto('/apps/permissions')
-    await expect(page.getByText('Permission catalogue', { exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Sign in to CBM Portal' })).toBeVisible()
     const response = await request.get(`${backendBaseUrl}/api/v1/authorization/permissions`)
 
     expect(response.status()).toBe(401)

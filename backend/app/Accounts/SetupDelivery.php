@@ -18,13 +18,13 @@ final class SetupDelivery
         abort_if(ApprovedEmail::deliveryMailer() === null, 503);
     }
 
-    public static function send(string $scope, string $code, ?string $temporary, ?string $otp, bool $provider = false): bool
+    public static function send(string $scope, string $code, ?string $temporary, ?string $otp, bool $provider = false, bool $portal = false): bool
     {
         if (ApprovedEmail::deliveryMailer() === null) {
             return false;
         }
 
-        $account = self::recipient($scope, $code, $provider);
+        $account = self::recipient($scope, $code, $provider, $portal);
         if ($account === null || ($temporary === null && $otp === null)
             || ! self::matches($temporary, $account->temporary_hash, $account->temporary_expires_at)
             || ! self::matches($otp, $account->otp_hash, $account->otp_expires_at)) {
@@ -80,16 +80,23 @@ final class SetupDelivery
         return $handles;
     }
 
-    private static function recipient(string $scope, string $code, bool $provider): ?object
+    private static function recipient(string $scope, string $code, bool $provider, bool $portal): ?object
     {
-        $accounts = $provider ? 'provider_accounts' : 'customer_accounts';
-        $setups = $provider ? 'provider_user_setups' : 'organization_user_setups';
-        $column = $provider ? 'provider_id' : 'tenant_id';
+        $accounts = $portal ? 'portal_user_accounts' : ($provider ? 'provider_accounts' : 'customer_accounts');
+        $setups = $portal ? 'portal_user_setups' : ($provider ? 'provider_user_setups' : 'organization_user_setups');
+        $column = $portal ? 'portal_id' : ($provider ? 'provider_id' : 'tenant_id');
         $query = DB::table($accounts.' as account')
             ->join($setups.' as setup', 'setup.user_id', '=', 'account.user_id')
             ->join('users', 'users.id', '=', 'account.user_id')
             ->where('account.'.$column, $scope)->where('users.code', $code)
-            ->where(fn (Builder $eligible) => AccountRecovery::eligibleSetup($eligible, $provider));
+            ->where(function (Builder $eligible) use ($portal, $provider): void {
+                if ($portal) {
+                    $eligible->where('setup.purpose', 'setup')->where('account.state', 'Pending Verification');
+
+                    return;
+                }
+                AccountRecovery::eligibleSetup($eligible, $provider);
+            });
 
         return $query->first(['users.email', 'users.mobile_number', 'users.mobile_verified_at', 'setup.temporary_hash', 'setup.temporary_expires_at', 'setup.otp_hash', 'setup.otp_expires_at']);
     }

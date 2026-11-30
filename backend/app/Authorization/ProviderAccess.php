@@ -6,6 +6,7 @@ namespace App\Authorization;
 
 use App\Accounts\AccountRecovery;
 use App\Accounts\PortalOwnerAccount;
+use App\Accounts\PortalUserAccount;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -57,6 +58,15 @@ final class ProviderAccess
         $owner = PortalOwnerAccount::sessionAccount($user);
         if ($owner !== null) {
             return $owner;
+        }
+        $portalUser = PortalUserAccount::sessionAccount($user);
+        if ($portalUser !== null) {
+            $setup = DB::table('portal_user_setups')->where('user_id', $user)->first(['temporary_hash', 'temporary_expires_at']);
+            if ($setup?->temporary_hash !== null && $setup?->temporary_expires_at !== null && now()->lt($setup->temporary_expires_at)) {
+                $portalUser->state = 'Password Change Required';
+            }
+
+            return $portalUser;
         }
         if (! AuthorizationBoundary::hasUnambiguousAccount($user)) {
             return (object) ['state' => 'Suspended', 'session_version' => -1];

@@ -20,6 +20,8 @@ final class AuthorizationVersion
                 ->get(['user_id', 'tenant_id', 'state', 'session_version'])->all(),
             DB::table('provider_accounts')->whereIn('user_id', $users)->orderBy('user_id')
                 ->get(['user_id', 'provider_id', 'state', 'session_version'])->all(),
+            DB::table('portal_user_accounts')->whereIn('user_id', $users)->orderBy('user_id')
+                ->get(['user_id', 'portal_id', 'state', 'session_version'])->all(),
             $owners->map(fn (string $owner): array => ['user_id' => $owner, 'account' => PortalOwnerAccount::sessionAccount($owner)])->all(),
         ];
     }

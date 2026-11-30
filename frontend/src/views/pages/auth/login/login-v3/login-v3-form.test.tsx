@@ -5,12 +5,16 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 import LoginV3Form from './login-v3-form'
 
+const mockReplace = vi.fn()
+const mockPush = vi.fn()
+const mockRefresh = vi.fn(async () => {})
+
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ replace: vi.fn(), push: vi.fn() })
+  useRouter: () => ({ replace: mockReplace, push: mockPush })
 }))
 
 vi.mock('@/contexts/sessionContext', () => ({
-  useSession: () => ({ refresh: vi.fn(async () => {}) })
+  useSession: () => ({ refresh: mockRefresh })
 }))
 
 function mockJson(body: unknown, status = 200) {
@@ -26,8 +30,8 @@ async function submitCredentials(code = 'AA0001', identifier = 'user@example.com
 }
 
 describe('LoginV3Form', () => {
-  beforeEach(() => { vi.restoreAllMocks() })
-  afterEach(() => { vi.restoreAllMocks() })
+  beforeEach(() => { vi.restoreAllMocks(); mockReplace.mockClear(); mockPush.mockClear(); mockRefresh.mockClear() })
+  afterEach(() => { vi.restoreAllMocks(); mockReplace.mockClear(); mockPush.mockClear(); mockRefresh.mockClear() })
 
   it('bootstraps CSRF and submits credentials with the token attached', async () => {
     const fetchMock = vi.fn()
@@ -172,5 +176,56 @@ describe('LoginV3Form', () => {
     const [, confirmInit] = fetchMock.mock.calls.find(([url, init]) => (init as RequestInit | undefined)?.method === 'POST' && String(url).includes('/authenticator/confirm')) as [string, RequestInit]
 
     expect(JSON.parse(confirmInit.body as string)).toEqual({ password: 'Secret!123', code: '123456' })
+  })
+
+  it('refreshes SessionContext before navigating on successful Owner/Org-user authentication (redirect regression)', async () => {
+    // Guards the corrected defect: a 204 login must refresh the session context and only then
+    // navigate to the protected dashboard. Navigating before the refresh left AuthGate on the
+    // stale unauthenticated status and bounced the newly-authenticated User back to login.
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(mockJson({ token: 'csrf-1' }))
+      .mockResolvedValueOnce(mockJson({}, 204))
+
+    vi.stubGlobal('fetch', fetchMock)
+    render(<LoginV3Form />)
+
+    await submitCredentials()
+
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/pages/main-portal-dashboard'))
+    expect(mockRefresh).toHaveBeenCalledTimes(1)
+    expect(mockRefresh.mock.invocationCallOrder[0]).toBeLessThan(mockReplace.mock.invocationCallOrder[0])
+  })
+
+  it('does not refresh or navigate to the dashboard on a 202 authenticator_required response', async () => {
+    // MFA and other incomplete authentication responses must never establish authenticated
+    // access — refresh()/replace() to the protected dashboard are reserved for a full 204 login.
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(mockJson({ token: 'csrf-1' }))
+      .mockResolvedValueOnce(mockJson({ stage: 'authenticator_required' }, 202))
+
+    vi.stubGlobal('fetch', fetchMock)
+    render(<LoginV3Form />)
+
+    await submitCredentials()
+
+    await waitFor(() => expect(screen.getByLabelText('Authenticator Code*')).toBeInTheDocument())
+    expect(mockRefresh).not.toHaveBeenCalled()
+    expect(mockReplace).not.toHaveBeenCalled()
+    expect(mockReplace).not.toHaveBeenCalledWith('/pages/main-portal-dashboard')
+  })
+
+  it('does not refresh or navigate on a failed credential login', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(mockJson({ token: 'csrf-1' }))
+      .mockResolvedValueOnce(mockJson({}, 401))
+
+    vi.stubGlobal('fetch', fetchMock)
+    render(<LoginV3Form />)
+
+    await submitCredentials()
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Invalid login credentials or authenticator code.'))
+    expect(mockRefresh).not.toHaveBeenCalled()
+    expect(mockReplace).not.toHaveBeenCalledWith('/pages/main-portal-dashboard')
   })
 })
