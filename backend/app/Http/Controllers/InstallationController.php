@@ -47,9 +47,9 @@ final class InstallationController
 
         return DB::transaction(function () use ($data, $password): JsonResponse {
             AuthorizationBoundary::lockAuthorityInputs();
-            abort_unless(DB::table('portal_installation')->where('id', 1)->where('stage', 'owner_required')
-                ->update(['stage' => 'ready']) === 1, 409);
-            $portal = DB::table('portal_installation')->where('id', 1)->value('portal_id');
+            $installation = DB::table('portal_installation')->where('id', 1)->where('stage', 'owner_required')->lockForUpdate()->first();
+            abort_if($installation === null || ! is_string($installation->portal_id), 409);
+            $portal = $installation->portal_id;
             $owner = (string) Str::uuid7();
             $user = (string) Str::uuid7();
             $code = UserCode::allocate();
@@ -62,7 +62,9 @@ final class InstallationController
             foreach ($permissions as $permission) {
                 DB::table('portal_grants')->insert(['user_id' => $user, 'business_id' => $portal, 'permission' => $permission]);
             }
-            DB::table('portal_installation')->where('id', 1)->update(['owner_user_id' => $user]);
+            DB::table('portal_installation')->where('id', 1)->where('stage', 'owner_required')->update([
+                'stage' => 'ready', 'owner_user_id' => $user,
+            ]);
             $this->record('installation.owner_created', $user);
 
             return response()->json(['stage' => 'ready', 'user_code' => $code], 201)->header('Cache-Control', 'no-store');

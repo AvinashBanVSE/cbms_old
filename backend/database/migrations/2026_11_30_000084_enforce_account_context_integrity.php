@@ -128,6 +128,9 @@ return new class extends Migration
             LANGUAGE plpgsql
             AS $function$
             BEGIN
+                IF NEW.stage = 'ready' AND NEW.owner_user_id IS NULL THEN
+                    RAISE EXCEPTION 'Ready Main Portal installation requires an Owner Account';
+                END IF;
                 IF NEW.owner_user_id IS NULL THEN
                     RETURN NEW;
                 END IF;
@@ -152,7 +155,7 @@ return new class extends Migration
         DB::unprepared('CREATE CONSTRAINT TRIGGER cbms_portal_account_context AFTER INSERT OR UPDATE OF user_id, portal_id ON portal_user_accounts DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION cbms_validate_account_context()');
         DB::unprepared('CREATE CONSTRAINT TRIGGER cbms_provider_account_context AFTER INSERT OR UPDATE OF user_id, provider_id ON provider_accounts DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION cbms_validate_account_context()');
         DB::unprepared('CREATE CONSTRAINT TRIGGER cbms_customer_account_context AFTER INSERT OR UPDATE OF user_id, tenant_id ON customer_accounts DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION cbms_validate_account_context()');
-        DB::unprepared('CREATE CONSTRAINT TRIGGER cbms_owner_account_context AFTER INSERT OR UPDATE OF owner_user_id, portal_id ON portal_installation DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION cbms_validate_owner_context()');
+        DB::unprepared('CREATE CONSTRAINT TRIGGER cbms_owner_account_context AFTER INSERT OR UPDATE OF stage, owner_user_id, portal_id ON portal_installation DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION cbms_validate_owner_context()');
     }
 
     public function down(): void

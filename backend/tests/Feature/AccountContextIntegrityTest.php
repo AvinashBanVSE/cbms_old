@@ -55,6 +55,21 @@ final class AccountContextIntegrityTest extends TestCase
         DB::table('provider_accounts')->insert(['user_id' => $user, 'provider_id' => $organization, 'state' => 'Active']);
     }
 
+    public function test_ready_installation_requires_an_owner_binding(): void
+    {
+        DB::statement('SAVEPOINT invalid_owner_installation');
+        $rejected = false;
+        try {
+            DB::table('portal_installation')->where('id', 1)->update(['stage' => 'ready']);
+        } catch (\Throwable) {
+            $rejected = true;
+        }
+        DB::statement('ROLLBACK TO SAVEPOINT invalid_owner_installation');
+
+        $this->assertTrue($rejected, 'A ready installation without an Owner Account was accepted.');
+        $this->assertDatabaseMissing('portal_installation', ['stage' => 'ready']);
+    }
+
     public function test_customer_tenant_requires_an_organization_and_eligible_provider(): void
     {
         $organization = $this->identity('Organization');
