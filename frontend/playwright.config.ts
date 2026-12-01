@@ -8,7 +8,7 @@ export default defineConfig({
   workers: Number(process.env.PW_WORKERS ?? 1),
   projects: [
     { name: 'foundation', testMatch: 'auth-25-foundation.spec.ts' },
-    { name: 'populated', testIgnore: 'auth-25-foundation.spec.ts', dependencies: ['foundation'] },
+    { name: 'populated', testIgnore: 'auth-25-foundation.spec.ts' },
   ],
   reporter: [['list'], ['json', { outputFile: './test-results/auth-25-results.json' }]],
   use: {

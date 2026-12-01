@@ -15,7 +15,6 @@ return new class extends Migration
             $table->foreignUuid('portal_id')->constrained('business_identities');
             $table->string('state');
             $table->unsignedBigInteger('session_version')->default(0);
-            $table->unique(['user_id', 'portal_id']);
         });
 
         Schema::create('portal_user_setups', function (Blueprint $table): void {

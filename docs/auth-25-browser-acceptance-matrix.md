@@ -1,6 +1,6 @@
 # AUTH-25 Browser Acceptance Matrix
 
-Status: independently executable browser acceptance incomplete; the existing nine browser scenarios pass, while the remaining functional areas are not yet browser-verified. This matrix records browser evidence against the AUTH-25 scope. The approved Master Decisions, D1–D4, authorization policy decisions, and stable backlog remain authoritative; this matrix does not create requirements.
+Status: foundation browser acceptance is repeatably verified (9/9) against a fresh isolated database. Populated acceptance ran 23/27 in the complete mutable-fixture suite; four late entity-picker lookups failed, while the ordinary-revocation failure passed in an isolated rerun. Populated suite repeatability remains incomplete and this matrix does not claim full AUTH-25 closure. The approved Master Decisions, D1–D4, authorization policy decisions, and stable backlog remain authoritative; this matrix does not create requirements.
 
 Execution environment for the passing rows: Chromium through Playwright, Next.js at `127.0.0.1:3001`, Laravel at `127.0.0.1:19000`, disposable PostgreSQL database `cbms_group_eb_fresh`, fresh migrations, `PW_WORKERS=1`.
 
@@ -28,10 +28,13 @@ Execution environment for the passing rows: Chromium through Playwright, Next.js
 
 ## Reproduction
 
-1. Prepare only the disposable database `cbms_group_eb_fresh` with the existing migrations.
-2. Start Laravel on `127.0.0.1:19000` with the test database and `CBM_SETUP_CODE_SHA256` matching the synthetic setup secret.
-3. Start Next.js on `127.0.0.1:3001` with `BACKEND_URL=http://127.0.0.1:19000`.
-4. Run:
+The repository provides a read-only preflight at `scripts/check-auth25-runtime.sh`. It checks backend installation stage, frontend reachability and (when supplied) PostgreSQL database identity before any browser test starts. Foundation and populated modes must be run in separate process/database sessions; they must never share a mutable database.
+
+1. For foundation, use a fresh disposable database whose installation stage is `setup_required`; run `E2E_BACKEND_URL=... E2E_BASE_URL=... DB_HOST=... DB_DATABASE=... DB_USERNAME=... DB_PASSWORD=... scripts/check-auth25-runtime.sh foundation`.
+2. For populated, use the separately prepared `cbms_group_eb_fresh` database whose installation stage is `ready`; run the same command with `populated`.
+3. Start Laravel on the selected backend URL with `APP_KEY`, `SESSION_DRIVER=file`, `CACHE_STORE=array`, `LOG_CHANNEL=stderr`, `LOG_LEVEL=debug`, the selected test database, and `CBM_SETUP_CODE_SHA256` matching the synthetic setup secret.
+4. Start Next.js on the selected frontend URL with `BACKEND_URL` set to the same backend URL.
+5. Run:
 
 ```sh
 cd frontend

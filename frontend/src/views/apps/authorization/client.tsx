@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -48,19 +48,21 @@ export function useList<T>(page: { data?: unknown; error?: string; loading: bool
 
 export function usePage<T>(path: string | null, revision = 0) {
   const [result, setResult] = useState<{ key: string; value?: T; error?: string }>({ key: '' })
+  const request = useRef(0)
   const key = `${path}:${revision}`
 
   useEffect(() => {
     if (!path) return
-    const controller = new AbortController()
+    const requestId = ++request.current
 
-    api<T>(path, 'GET', undefined, controller.signal).then(value => {
-      if (!controller.signal.aborted) setResult({ key, value })
+    // Discovery reads may outlive a parent rerender; the request guard discards stale results.
+    // Aborting here can cancel a valid response during AuthGate/session reconciliation and leave
+    // the picker empty even though the backend completed the request successfully.
+    api<T>(path).then(value => {
+      if (request.current === requestId) setResult({ key, value })
     }).catch(error => {
-      if (!controller.signal.aborted) setResult({ key, error: String(error.message || error) })
+      if (request.current === requestId) setResult({ key, error: String(error.message || error) })
     })
-
-    return () => controller.abort()
   }, [path, revision, key])
 
   return { data: result.key === key ? result.value : undefined, error: result.key === key ? result.error : undefined, loading: Boolean(path && result.key !== key) }
@@ -75,10 +77,15 @@ export function EntityPicker({ value, onChange, disabled = false, discoveryPath 
   const [page, setPage] = useState(1)
   const { data, error, loading } = usePage<Page<Entity>>(`${discoveryPath}${discoveryPath.includes('?') ? '&' : '?'}search=${encodeURIComponent(search)}&page=${page}`)
 
-  return <div className='space-y-2'><label className='block text-sm font-medium'>Business entity</label><Input disabled={disabled} placeholder='Search business name' value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} />
+  return <div className='space-y-2'><label className='block text-sm font-medium'>Business entity</label><Input disabled={disabled} placeholder='Search business name' value={search} onChange={e => {
+    const next = e.target.value
+
+    setSearch(next)
+    setPage(1)
+  }} />
     {value && <p className='text-sm'>Selected: {value.professional_name} ({value.kind})</p>}
     {error && <p role='alert'>{error}</p>}{loading && <p>Loading entities…</p>}
-    <select className='w-full rounded-md border bg-background p-2' aria-label='Business entity' disabled={disabled || loading} value={data?.data.some(e => e.id === value?.id) ? value?.id : ''} onChange={e => onChange(data?.data.find(item => item.id === e.target.value) ?? null)}><option value=''>Choose business</option>{data?.data.map(e => <option key={e.id} value={e.id}>{e.professional_name} · {e.kind}</option>)}</select>
+    <select className='w-full rounded-md border bg-background p-2' aria-label='Business entity' disabled={disabled || loading} value={data?.data.some(e => e.id === value?.id) ? value?.id : ''} onChange={e => onChange(data?.data.find(item => item.id === e.target.value) ?? null)}><option key='empty-business' value=''>Choose business</option>{data?.data.map(e => <option key={e.id} value={e.id}>{e.professional_name} · {e.kind}</option>)}</select>
     <Pager page={page} setPage={setPage} data={data} /></div>
 }
 

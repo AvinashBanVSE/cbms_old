@@ -20,17 +20,17 @@ function fixture(command: string, input: object = {}) {
   return JSON.parse(execFileSync('php', ['e2e/mapping-fixture.php', command, JSON.stringify(input)], {
     env: {
       ...process.env,
-      APP_ENV: 'testing',
-      APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
-      CACHE_STORE: 'array',
-      DB_CONNECTION: 'pgsql',
-      DB_HOST: '127.0.0.1',
-      DB_PORT: '5432',
-      DB_DATABASE: 'cbms_group_eb_fresh',
-      DB_USERNAME: 'cbmstest',
-      DB_PASSWORD: 'cbmstest',
-      LOG_LEVEL: 'debug',
-      LOG_JSON: 'false',
+      APP_ENV: process.env.APP_ENV ?? 'testing',
+      APP_KEY: process.env.APP_KEY ?? 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+      CACHE_STORE: process.env.CACHE_STORE ?? 'database',
+      DB_CONNECTION: process.env.DB_CONNECTION ?? 'pgsql',
+      DB_HOST: process.env.DB_HOST ?? '127.0.0.1',
+      DB_PORT: process.env.DB_PORT ?? '5432',
+      DB_DATABASE: process.env.DB_DATABASE ?? 'cbms_group_eb_fresh',
+      DB_USERNAME: process.env.DB_USERNAME ?? 'cbmstest',
+      DB_PASSWORD: process.env.DB_PASSWORD ?? 'cbmstest',
+      LOG_LEVEL: process.env.LOG_LEVEL ?? 'debug',
+      LOG_JSON: process.env.LOG_JSON ?? 'false',
     },
     encoding: 'utf8',
   }))
@@ -56,7 +56,23 @@ async function login(page: Page, identity: Identity) {
   await page.getByLabel('User Code*').fill(identity.code)
   await page.getByLabel('Email, Username or Mobile Number*').fill(identity.email)
   await page.getByLabel('Password*').fill(password)
-  await page.getByRole('button', { name: 'Sign In to CBM Portal' }).click()
+
+  for (;;) {
+    const pending = page.waitForResponse(response => response.url().endsWith('/api/v1/login') && response.request().method() === 'POST')
+
+    await page.getByRole('button', { name: 'Sign In to CBM Portal' }).click()
+    const response = await pending
+
+    if (response.status() !== 429) {
+      expect(response.status()).toBe(204)
+      break
+    }
+
+    const seconds = Number(response.headers()['retry-after'] ?? '60')
+
+    await new Promise(resolve => setTimeout(resolve, (Number.isFinite(seconds) ? seconds + 1 : 61) * 1000))
+  }
+
   await expect(page.getByRole('status')).toContainText('Sign-in successful')
 }
 

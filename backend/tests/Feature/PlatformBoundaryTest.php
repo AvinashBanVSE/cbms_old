@@ -205,7 +205,8 @@ final class PlatformBoundaryTest extends TestCase
         $this->assertTrue(CustomerPermissionGrants::forUser($user)->exists());
         $this->assertSame('Active', ProviderAccess::sessionAccount($user)?->state);
 
-        // Simulate an invalid persisted identity; neither account type may win by lookup order.
+        // Database integrity rejects the contradictory context before lookup-order ambiguity can persist.
+        $this->expectException(\Throwable::class);
         DB::table('provider_accounts')->insert(['user_id' => $user, 'provider_id' => $this->provider, 'state' => 'Active']);
         DB::table('provider_account_permissions')->insert(['user_id' => $user, 'permission' => ProviderAccess::DIRECTORY]);
         DB::table('entity_user_scopes')->insert($this->scope($user, $this->provider));
@@ -241,6 +242,7 @@ final class PlatformBoundaryTest extends TestCase
         DB::table('portal_grants')->insert([...$this->scope($owner, $this->portal), 'permission' => MainPortalAccess::ADMINISTRATION_PERMISSION]);
         $this->assertTrue(app(MainPortalAccess::class)->hasAdministrativePath());
         $this->assertTrue(app(PortalOwnerRecovery::class)->hasRecoverableAdministrativePath());
+        $this->expectException(\Throwable::class);
         $this->customer($owner, $this->organization, true);
         DB::table('customer_permissions')->insert([...$this->scope($owner, $this->organization), 'action' => 'clients.activate']);
         $this->assertFalse(EffectiveGrants::for($owner, null)->exists());

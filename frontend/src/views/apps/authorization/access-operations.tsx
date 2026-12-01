@@ -79,11 +79,12 @@ function UserCodePicker({ operation, business, value, onChange, disabled }: { op
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
   const { data, error, loading } = usePage<Page<{ code: string }>>(`${accessActionUsersPath(operation, business)}?search=${encodeURIComponent(search)}&page=${page}`)
+  const users = [...new Map((data?.data ?? []).map(user => [user.code, user])).values()]
 
   return <div className='space-y-2'>
     <label className='block text-sm'>Search user code<Input value={search} maxLength={6} disabled={disabled} onChange={event => { setSearch(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')); setPage(1) }} /></label>
     {error && <p role='alert'>{error}</p>}{loading && <p>Loading users…</p>}
-    <select aria-label='Choose user code' className='w-full rounded border bg-background p-2' disabled={disabled || loading} value={data?.data.some(user => user.code === value) ? value : ''} onChange={event => onChange(event.target.value)}><option value=''>Choose user</option>{data?.data.map(user => <option key={user.code}>{user.code}</option>)}</select>
+    <select aria-label='Choose user code' className='w-full rounded border bg-background p-2' disabled={disabled || loading} value={users.some(user => user.code === value) ? value : ''} onChange={event => onChange(event.target.value)}><option key='empty' value=''>Choose user</option>{users.map(user => <option key={user.code}>{user.code}</option>)}</select>
     <Pager page={page} setPage={setPage} data={data} />
   </div>
 }
@@ -137,8 +138,8 @@ function BoundOperation({ binding, canExecute, busy, setBusy }: { binding: Acces
     {permissionCatalogue.loading && <p>Loading permissions…</p>}{permissionCatalogue.error && <p role='alert'>{permissionCatalogue.error}</p>}
     {policyLoading && <p>Loading credential setup policy…</p>}{policyError && <p role='alert'>{policyError}</p>}
     {policyMissing && <p role='alert'>Configure an applicable credential setup policy before provisioning an Organization user.</p>}
-    {canExecute && !policyMissing && !policyLoading && (!paths.current || current.data) && (binding.operation === 'account_restore' || (permissionCatalogue.data && permissionCatalogue.data.can_execute !== false)) && <OperationForm key={revision} binding={binding} current={current.data} catalogue={permissionCatalogue.data} busy={busy} onSubmit={body => void run(paths.submit, body)} onReissue={binding.operation === 'account_provision' && binding.tenant !== null ? code => void reissue(code) : undefined} />}
-    {canExecute && binding.operation === 'delegate_access' && <DelegationRevocations key={revision} binding={binding} labels={labels} busy={busy} onRevoke={(id, reason) => void run(delegationRevocationPath(id), { reason })} />}
+    {canExecute && !policyMissing && !policyLoading && (!paths.current || current.data) && (binding.operation === 'account_restore' || (permissionCatalogue.data && permissionCatalogue.data.can_execute !== false)) && <OperationForm key={`operation:${revision}`} binding={binding} current={current.data} catalogue={permissionCatalogue.data} busy={busy} onSubmit={body => void run(paths.submit, body)} onReissue={binding.operation === 'account_provision' && binding.tenant !== null ? code => void reissue(code) : undefined} />}
+    {canExecute && binding.operation === 'delegate_access' && <DelegationRevocations key={`delegations:${revision}`} binding={binding} labels={labels} busy={busy} onRevoke={(id, reason) => void run(delegationRevocationPath(id), { reason })} />}
     {!canExecute && <p className='text-sm text-muted-foreground'>Review only. Operation execution is not available under your current authority.</p>}
     <h4 className='font-medium'>Pending operation requests</h4>
     {queue.loading && <p>Loading requests…</p>}{queue.error && <p role='alert'>{queue.error}</p>}
@@ -241,7 +242,7 @@ function OperationForm({ binding, current, catalogue, busy, onSubmit, onReissue 
           {catalogue?.labels[action] ?? 'Unavailable permission'}{catalogue?.inactive.includes(action) && <span className='text-muted-foreground'>(Inactive · retained)</span>}
         </label>)}
       </div>}
-      {lifecycle && <><p>Current state: {lifecycle.state}</p><label className='block text-sm'>Target state<select required className='w-full rounded border bg-background p-2' value={state} onChange={event => setState(event.target.value)}><option value=''>Select state</option>{lifecycle.allowed_transitions.map(value => <option key={value}>{value}</option>)}</select></label></>}
+      {lifecycle && <><p>Current state: {lifecycle.state}</p><label className='block text-sm'>Target state<select required className='w-full rounded border bg-background p-2' value={state} onChange={event => setState(event.target.value)}><option key='empty-state' value=''>Select state</option>{lifecycle.allowed_transitions.map(value => <option key={value}>{value}</option>)}</select></label></>}
       <label className='block text-sm'>Reason (required for restrictions and governed changes)<Input required={reasonRequired} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label>
       <Button type='submit' disabled={(binding.operation === 'account_restore' && !state) || (requiresPermission && permissionCodes.length === 0)}>Submit operation</Button>
     </fieldset>

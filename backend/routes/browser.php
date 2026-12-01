@@ -93,6 +93,14 @@ Route::prefix('api/v1')->group(function (): void {
     Route::post('providers/{provider}/users/{code}/lifecycle/approvals/{change}/decision', [AccountLifecycleController::class, 'decideProvider'])->whereUuid(['provider', 'change'])->where('code', '[A-Z]{2}[0-9]{4}');
     Route::post('providers/{provider}/users/recover', [AccountRecoveryController::class, 'provider'])->whereUuid('provider')
         ->middleware('throttle:10,1,provider-password-recovery');
+    Route::get('portal-users', [PortalUserController::class, 'index']);
+    Route::post('portal-users', [PortalUserController::class, 'store']);
+    Route::post('portal-users/{code}/reissue', [PortalUserController::class, 'resend'])
+        ->where('code', '[A-Z]{2}[0-9]{4}')->middleware('throttle:5,1,portal-setup-reissue');
+    Route::get('portals/{portal}/users/{code}/lifecycle', [AccountLifecycleController::class, 'showPortal'])
+        ->whereUuid('portal')->where('code', '[A-Z]{2}[0-9]{4}');
+    Route::post('portals/{portal}/users/{code}/lifecycle', [AccountLifecycleController::class, 'transitionPortal'])
+        ->whereUuid('portal')->where('code', '[A-Z]{2}[0-9]{4}');
     Route::get('global-business-settings', GlobalBusinessSettingsController::class);
     Route::get('global-business-settings/pin-format', [GlobalBusinessSettingsController::class, 'validatePin']);
     Route::get('global-business-settings/postal-locations', [GlobalBusinessSettingsController::class, 'postalLocations']);
@@ -283,7 +291,7 @@ Route::prefix('api/v1')->group(function (): void {
             $request->session()->put(Authenticator::SESSION_VERSION, $factorVersion);
 
             return response()->noContent();
-        })->middleware('throttle:5,1,login');
+        })->middleware('throttle:login');
     });
     Route::get('tenants/{tenant}/organization-users/{code}/lifecycle', [AccountLifecycleController::class, 'show'])
         ->whereUuid('tenant')->where('code', '[A-Z]{2}[0-9]{4}');

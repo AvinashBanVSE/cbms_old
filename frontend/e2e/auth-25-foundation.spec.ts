@@ -32,6 +32,24 @@ test.describe('AUTH-25 browser acceptance', () => {
     })
   }
 
+
+  async function clickWithRetry(page: Page, button: string): Promise<number> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const responsePromise = page.waitForResponse(response => response.url().endsWith('/api/v1/login') && response.request().method() === 'POST')
+
+      await page.getByRole('button', { name: button }).click()
+      const response = await responsePromise
+
+      if (response.status() !== 429) return response.status()
+
+      const retryAfter = Number(response.headers()['retry-after'] ?? '60')
+
+      await new Promise(resolve => setTimeout(resolve, (Number.isFinite(retryAfter) ? retryAfter + 1 : 61) * 1000))
+    }
+
+    return 429
+  }
+
   async function fillLogin(page: Page, code: string, identifier: string, secret: string) {
     await page.getByLabel('User Code*').fill(code)
     await page.getByLabel('Email, Username or Mobile Number*').fill(identifier)
@@ -301,7 +319,7 @@ test.describe('AUTH-25 browser acceptance', () => {
     await page.request.post('/api/v1/logout', { headers: { Accept: 'application/json', 'X-CSRF-TOKEN': await csrf(page.request) } })
     await page.goto('/pages/auth/login-v3')
     await fillLogin(page, ownerCode, 'auth25.owner', password)
-    await page.getByRole('button', { name: 'Sign In to CBM Portal' }).click()
+    await clickWithRetry(page, 'Sign In to CBM Portal')
     await expect(page.getByRole('status')).toContainText('Sign-in successful')
 
     const prepare = await page.request.post('/api/v1/authenticator/prepare', {
@@ -354,7 +372,7 @@ test.describe('AUTH-25 browser acceptance', () => {
     const loginCode = codeFor(loginStep)
 
     await page.getByLabel('Authenticator Code*').fill(loginCode)
-    await page.getByRole('button', { name: 'Verify and Sign In' }).click()
+    await clickWithRetry(page, 'Verify and Sign In')
     await expect(page.getByRole('status')).toContainText('Sign-in successful')
 
     await page.request.post('/api/v1/logout', { headers: { Accept: 'application/json', 'X-CSRF-TOKEN': await csrf(page.request) } })

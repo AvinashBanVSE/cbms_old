@@ -19,7 +19,23 @@ async function login(page: Page, identity: Identity) {
   await page.getByLabel('User Code*').fill(identity.code)
   await page.getByLabel('Email, Username or Mobile Number*').fill(identity.email)
   await page.getByLabel('Password*').fill('Auth25-Catalogue-Password-879!')
-  await page.getByRole('button', { name: 'Sign In to CBM Portal' }).click()
+
+  for (;;) {
+    const pending = page.waitForResponse(response => response.url().endsWith('/api/v1/login') && response.request().method() === 'POST')
+
+    await page.getByRole('button', { name: 'Sign In to CBM Portal' }).click()
+    const response = await pending
+
+    if (response.status() !== 429) {
+      expect(response.status()).toBe(204)
+      break
+    }
+
+    const seconds = Number(response.headers()['retry-after'] ?? '60')
+
+    await new Promise(resolve => setTimeout(resolve, (Number.isFinite(seconds) ? seconds + 1 : 61) * 1000))
+  }
+
   await expect(page.getByRole('status')).toContainText('Sign-in successful')
 }
 

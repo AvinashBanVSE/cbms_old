@@ -1,5 +1,6 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act } from 'react'
 
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
@@ -52,12 +53,18 @@ describe('ModuleAvailabilitySettings screen', () => {
 
   it('renders nothing until the commercial catalogue authority resolves', async () => {
     let resolve: (value: unknown) => void = () => {}
+    let calls = 0
 
-    vi.stubGlobal('fetch', vi.fn().mockReturnValue(new Promise(r => { resolve = r })))
+    vi.stubGlobal('fetch', vi.fn(() => {
+      calls += 1
+      if (calls === 1) return new Promise(r => { resolve = r })
+
+      return Promise.resolve(mockJson(seedEntityPage()))
+    }))
     const { container } = render(<ModuleAvailabilitySettings />)
 
     expect(container).toBeEmptyDOMElement()
-    resolve(mockJson({ data: [typeRow()] }))
+    await act(async () => { resolve(mockJson({ data: [typeRow()] })) })
   })
 
   it('renders the type catalogue and explains commercial availability grants no permissions', async () => {

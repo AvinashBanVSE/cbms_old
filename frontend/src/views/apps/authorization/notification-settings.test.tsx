@@ -76,6 +76,7 @@ describe('NotificationSettings screen', () => {
     render(<NotificationSettings />)
 
     expect(screen.getByRole('combobox', { name: 'Business entity' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('option', { name: /Alpha Org/ })).toBeInTheDocument())
     expect(screen.queryByRole('combobox', { name: 'Notification event' })).toBeNull()
   })
 
@@ -96,6 +97,7 @@ describe('NotificationSettings screen', () => {
 
     await waitFor(() => expect(screen.getByRole('option', { name: /Alpha Org/ })).toBeInTheDocument())
     await userEvent.selectOptions(entitySelect, 'biz-1')
+    await waitFor(() => expect(screen.queryByText('Loading notification settings…')).toBeNull())
 
     expect(await screen.findByRole('combobox', { name: 'Notification event' })).toBeInTheDocument()
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Notification event' }), 'account_lifecycle')

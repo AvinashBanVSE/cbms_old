@@ -233,8 +233,8 @@ describe('AccessOperations', () => {
       if (init?.method === 'POST' && url.includes('/csrf')) return Promise.resolve(json({ token: 'csrf' }))
       if (init?.method === 'POST') return Promise.resolve(json({ status: 'revoked' }))
       if (url.includes('/permissions')) return Promise.resolve(json({ data: ['users.view'], labels: { 'users.view': 'View users' }, inactive: [], can_execute: true }))
-      if (url.includes('access-action-targets/delegate_access')) return Promise.resolve(json(page([entity])))
       if (url.includes('access-delegations?')) return Promise.resolve(json(page([{ id: 'del-1', code: 'AA0002', allowed_actions: ['users.view'], inactive_actions: [], starts_at: '2026-01-01', ends_at: '2026-12-31' }])))
+      if (url.includes('access-action-targets/delegate_access') && !url.includes('/users')) return Promise.resolve(json(page([entity])))
 
       return Promise.resolve(json(page([])))
     })

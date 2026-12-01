@@ -28,6 +28,11 @@ final class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         RateLimiter::for('organization-verify', static fn (Request $request): Limit => Limit::perMinute(15)->by($request->ip()));
+        RateLimiter::for('login', static function (Request $request): Limit {
+            $code = strtoupper((string) $request->input('code', 'unknown'));
+
+            return Limit::perMinute(5)->by($code.'|'.$request->ip());
+        });
 
         // Mapping request lifecycle limiters (§4.2). These are referenced by name from the
         // mapping routes; each is keyed per user and IP so a burst of secret exchanges is

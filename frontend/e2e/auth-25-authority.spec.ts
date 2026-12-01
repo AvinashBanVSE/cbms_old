@@ -8,7 +8,22 @@ type Row = Record<string, any>
 
 function fixture(command: string, input: object = {}): any {
   return JSON.parse(execFileSync('php', ['e2e/authority-fixture.php', command, JSON.stringify(input)], {
-    env: { ...process.env, APP_ENV: 'testing', APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', DB_CONNECTION: 'pgsql', DB_HOST: '127.0.0.1', DB_PORT: '5432', DB_DATABASE: 'cbms_group_eb_fresh', DB_USERNAME: 'cbmstest', DB_PASSWORD: 'cbmstest', CACHE_STORE: 'array', LOG_LEVEL: 'debug', LOG_JSON: 'false', BCRYPT_ROUNDS: '4' }, encoding: 'utf8',
+    env: {
+      ...process.env,
+      APP_ENV: process.env.APP_ENV ?? 'testing',
+      APP_KEY: process.env.APP_KEY ?? 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+      DB_CONNECTION: process.env.DB_CONNECTION ?? 'pgsql',
+      DB_HOST: process.env.DB_HOST ?? '127.0.0.1',
+      DB_PORT: process.env.DB_PORT ?? '5432',
+      DB_DATABASE: process.env.DB_DATABASE ?? 'cbms_group_eb_fresh',
+      DB_USERNAME: process.env.DB_USERNAME ?? 'cbmstest',
+      DB_PASSWORD: process.env.DB_PASSWORD ?? 'cbmstest',
+      CACHE_STORE: process.env.CACHE_STORE ?? 'database',
+      LOG_LEVEL: process.env.LOG_LEVEL ?? 'debug',
+      LOG_JSON: process.env.LOG_JSON ?? 'false',
+      BCRYPT_ROUNDS: process.env.BCRYPT_ROUNDS ?? '4',
+    },
+    encoding: 'utf8',
   }))
 }
 
@@ -61,9 +76,24 @@ async function login(page: Page, identity: Identity) {
   await expect(page.getByRole('status')).toContainText('Sign-in successful')
 }
 
-async function entity(container: Page | Locator, f: Fixture, id = f.business) {
-  await container.getByPlaceholder('Search business name').first().fill(f.label)
+async function entity(page: Page, container: Page | Locator, f: Fixture, id = f.business) {
+  const input = container.getByPlaceholder('Search business name').first()
   const select = container.getByRole('combobox', { name: 'Business entity', exact: true }).first()
+
+  const targetSearch = encodeURIComponent(f.label)
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const discovery = page.waitForResponse(response => response.url().includes(`search=${targetSearch}`) && response.request().method() === 'GET')
+
+    await input.fill(f.label)
+    await discovery
+
+    if (await select.locator(`option[value="${id}"]`).count() === 1) {
+      await select.selectOption(id)
+
+      return
+    }
+  }
 
   await expect(select.locator(`option[value="${id}"]`)).toHaveCount(1)
   await select.selectOption(id)
@@ -85,7 +115,7 @@ async function editor(page: Page, f: Fixture) {
   await page.goto('/apps/roles')
   const card = page.locator('[data-slot="card"]').filter({ has: page.getByText('Entity roles', { exact: true }) })
 
-  await entity(card, f)
+  await entity(page, card, f)
   await card.getByRole('button', { name: f.roleName, exact: true }).click()
 
   return card
@@ -105,7 +135,7 @@ async function assign(page: Page, f: Fixture) {
 
 async function roleVote(page: Page, f: Fixture, id: string, expected: string) {
   await page.goto('/apps/role-approvals')
-  await entity(page, f)
+  await entity(page, page, f)
   const row = page.locator('div.rounded.border.p-3').filter({ has: page.getByRole('heading', { name: new RegExp(f.roleName) }) })
   const result = await response(page, decision(f, id), 'POST', () => row.getByRole('button', { name: 'Approve', exact: true }).click())
 
@@ -124,7 +154,7 @@ async function deny(page: Page, f: Fixture) {
 
 async function restrictVote(page: Page, f: Fixture, id: string, reason: string) {
   await page.goto('/apps/restriction-approvals')
-  await entity(page, f)
+  await entity(page, page, f)
   const row = page.locator('section').filter({ has: page.getByText(reason, { exact: true }) })
   const result = await response(page, `${roles(f)}/restrictions/approvals/${id}/decision`, 'POST', () => row.getByRole('button', { name: 'Approve', exact: true }).click())
 
@@ -135,7 +165,7 @@ async function restrictVote(page: Page, f: Fixture, id: string, reason: string) 
 async function clearancePanel(page: Page, f: Fixture, source = 'user') {
   await page.goto('/apps/clearances')
   await page.getByLabel('Clearance source').selectOption(source)
-  await entity(page, f)
+  await entity(page, page, f)
 }
 
 async function clearanceRequest(page: Page, f: Fixture, source = 'user') {
@@ -325,7 +355,7 @@ test.describe('AUTH-25 authority browser acceptance', () => {
     expect(state(f).customer_business_scopes.map(r => r.business_id)).not.toContain(f.sibling)
     await login(page, f.users.reviewer)
     await page.goto('/apps/scopes')
-    await entity(page, f, f.organization)
+    await entity(page, page, f, f.organization)
     const result = await response(page, `authorization/scopes/entities/${f.organization}/approvals/${change.id}`, 'POST', () => page.getByRole('button', { name: 'Approve', exact: true }).click())
 
     expect(result.status).toBe('approved')
@@ -411,7 +441,7 @@ test.describe('AUTH-25 authority browser acceptance', () => {
     await roleVote(page, f, id, 'pending')
     await login(page, f.users.second)
     await page.goto('/apps/role-approvals')
-    await entity(page, f)
+    await entity(page, page, f)
     await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeEnabled()
     mutate(f, 'reviewer-permission')
     expect((await api(page, decision(f, id), 'POST', { decision: 'approve' })).status).toBe(403)
@@ -419,7 +449,7 @@ test.describe('AUTH-25 authority browser acceptance', () => {
     expect(state(f).organization_role_assignments).toHaveLength(0)
     expect((await api(page, `${roles(f)}/approvals`)).body.data).toHaveLength(0)
     await page.reload()
-    await entity(page, f)
+    await entity(page, page, f)
     await expect(page.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0)
   })
   test('clearance execution revalidates beneficiary session epoch without elevation', async ({ page }) => {

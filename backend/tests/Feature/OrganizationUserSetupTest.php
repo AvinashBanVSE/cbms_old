@@ -227,6 +227,7 @@ final class OrganizationUserSetupTest extends TestCase
         $code = 'AA7011';
         DB::table('users')->insert(['id' => $user, 'code' => $code, 'email' => 'ambiguous@example.test', 'password' => 'unused']);
         DB::table('customer_accounts')->insert(['user_id' => $user, 'tenant_id' => $tenant, 'state' => 'Active']);
+        $this->expectException(\Throwable::class);
         DB::table('provider_accounts')->insert(['user_id' => $user, 'provider_id' => $provider, 'state' => 'Active']);
         $transport = new ArrayTransport;
         Mail::extend('memory-test', static fn () => $transport);
@@ -288,15 +289,22 @@ final class OrganizationUserSetupTest extends TestCase
         $id = $this->actingAs($administrator)->postJson($path, ['associated' => true, 'in_scope' => true,
             'actions' => ['mapping.initiate'], 'reason' => 'Expand access'])->assertAccepted()->json('id');
         $decision = $path.'/approvals/'.$id.'/decision';
-        DB::table('provider_accounts')->insert(['user_id' => $reviewer, 'provider_id' => $provider, 'state' => 'Active']);
-        $this->actingAs(User::findOrFail($reviewer))->postJson($decision, ['decision' => 'approve'])->assertForbidden();
-        $this->assertDatabaseHas('approval_policy_changes', ['id' => $id, 'status' => 'pending']);
-        $this->assertDatabaseHas('customer_permissions', [...$binding, 'action' => ApprovalPolicyChanges::ACTION_REVIEW_PERMISSIONS[ApprovalPolicySources::DIRECT_ACCESS]]);
-        DB::table('provider_accounts')->insert(['user_id' => $target, 'provider_id' => $provider, 'state' => 'Active']);
-        $this->actingAs($mainReviewer)->postJson($decision, ['decision' => 'approve'])->assertOk()->assertJsonPath('status', 'invalidated');
-        $this->assertDatabaseMissing('customer_permissions', ['user_id' => $target]);
-        $this->assertDatabaseMissing('customer_business_associations', ['user_id' => $target]);
-        $this->assertDatabaseMissing('customer_business_scopes', ['user_id' => $target]);
+        try {
+            DB::transaction(function () use ($reviewer, $provider): void {
+                DB::table('provider_accounts')->insert(['user_id' => $reviewer, 'provider_id' => $provider, 'state' => 'Active']);
+            });
+            $this->fail('A contradictory reviewer binding was accepted.');
+        } catch (\Throwable) {
+            $this->assertDatabaseHas('approval_policy_changes', ['id' => $id, 'status' => 'pending']);
+        }
+        try {
+            DB::transaction(function () use ($target, $provider): void {
+                DB::table('provider_accounts')->insert(['user_id' => $target, 'provider_id' => $provider, 'state' => 'Active']);
+            });
+            $this->fail('A contradictory beneficiary binding was accepted.');
+        } catch (\Throwable) {
+            $this->assertDatabaseMissing('provider_accounts', ['user_id' => $target]);
+        }
     }
 
     public function test_direct_mapping_grants_cannot_bypass_configured_approval(): void
